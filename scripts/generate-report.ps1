@@ -850,21 +850,6 @@ $auditFindingsSection
   </div>
 "@
   } else {
-      $baTab = if ($m -and -not $isAuditOnly) {
-          '<input class="tab-radio" type="radio" name="tab" id="tab-perf"><label class="tab-lbl" for="tab-perf">Before / After</label>'
-      } else { '' }
-      $chTab = if ($m -and -not $isAuditOnly) {
-          '<input class="tab-radio" type="radio" name="tab" id="tab-findings"><label class="tab-lbl" for="tab-findings">Changes &amp; Kept</label>'
-      } else { '' }
-      $stTab = if ($m -and -not $isAuditOnly) {
-          '<input class="tab-radio" type="radio" name="tab" id="tab-checks"><label class="tab-lbl" for="tab-checks">Steps &amp; Notes</label>'
-      } else { '' }
-      $keptRows = if ($m -and @($m.plan.keep).Count -gt 0) {
-          (@($m.plan.keep) | Select-Object -First 8 | ForEach-Object { "<tr><td>$(Esc $_)</td></tr>" }) -join "`n"
-      } else { '<tr><td class="muted">None</td></tr>' }
-      $cleanRows = if ($m -and @($m.plan.targets).Count -gt 0) {
-          (@($m.plan.targets) | Select-Object -First 8 | ForEach-Object { "<tr><td>$(Esc $_)</td></tr>" }) -join "`n"
-      } else { '<tr><td class="muted">None</td></tr>' }
       $allCleanRows = if ($m -and @($m.plan.targets).Count -gt 0) {
           (@($m.plan.targets) | ForEach-Object { "<tr><td>$(Esc $_)</td></tr>" }) -join "`n"
       } else { '<tr><td class="muted">None</td></tr>' }
@@ -872,63 +857,23 @@ $auditFindingsSection
           (@($m.plan.keep) | ForEach-Object { "<tr><td>$(Esc $_)</td></tr>" }) -join "`n"
       } else { '<tr><td class="muted">None</td></tr>' }
       @"
-  <div class="tabs">
-    <input class="tab-radio" type="radio" name="tab" id="tab-overview" checked>
-    <label class="tab-lbl" for="tab-overview">Overview</label>
-    $baTab
-    $chTab
-    $stTab
-    <div class="tab-bar-line"></div>
-
-    <div class="tab-panel" id="panel-overview">
-      <section class="kpis">
+  <section class="kpis">
 $kpisHtml
-      </section>
-      <div class="ov-grid">
-        <div>
-          <h2>Cleaned</h2>
-          <div class="card" style="padding:0;overflow:hidden;">
-            <table class="mini">
-              <thead><tr><th>Target</th></tr></thead>
-              <tbody>$cleanRows</tbody>
-            </table>
-          </div>
-        </div>
-        <div>
-          <h2>Kept</h2>
-          <div class="card" style="padding:0;overflow:hidden;">
-            <table class="mini">
-              <thead><tr><th>Preserved</th></tr></thead>
-              <tbody>$keptRows</tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="panel-perf">
+  </section>
 $beforeAfterSection
-$healthMetricsSection
+  <div class="ov-grid">
+    <div>
+      <h2>Removed &amp; Cleaned</h2>
+      <div class="card" style="padding:0;overflow:hidden;"><table class="mini"><thead><tr><th>Target</th></tr></thead><tbody>$allCleanRows</tbody></table></div>
     </div>
-
-    <div class="tab-panel" id="panel-findings">
-      <div class="ov-grid">
-        <div>
-          <h2>Removed &amp; Cleaned</h2>
-          <div class="card" style="padding:0;overflow:hidden;"><table class="mini"><thead><tr><th>Target</th></tr></thead><tbody>$allCleanRows</tbody></table></div>
-        </div>
-        <div>
-          <h2>Kept</h2>
-          <div class="card" style="padding:0;overflow:hidden;"><table class="mini"><thead><tr><th>Preserved</th></tr></thead><tbody>$allKeptRows</tbody></table></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="panel-checks">
-$notesSection
-$stepsSection
+    <div>
+      <h2>Kept</h2>
+      <div class="card" style="padding:0;overflow:hidden;"><table class="mini"><thead><tr><th>Preserved</th></tr></thead><tbody>$allKeptRows</tbody></table></div>
     </div>
   </div>
+$healthMetricsSection
+$notesSection
+$stepsSection
 "@
   })
 
