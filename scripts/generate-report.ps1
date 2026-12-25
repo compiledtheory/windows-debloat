@@ -1,11 +1,12 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Generates a minimalist, standalone HTML summary report from a windows-debloat run manifest.
+    Generates a minimalist, standalone HTML summary report with collapsible detail rows.
 .DESCRIPTION
     Reads a run manifest JSON created by manage-manifest.ps1 and renders a clean,
-    printable light/dark HTML report with KPI cards, Before/After metrics,
-    cleaned vs. preserved highlights, notes, and compact step pills.
+    printable light/dark HTML report with KPI cards, collapsible Before/After metric rows
+    (pure HTML <details>/<summary>, zero JS), cleaned vs. preserved highlights, notes,
+    and compact step pills.
 .EXAMPLE
     .\generate-report.ps1 -ManifestPath .\runs\MY-LAPTOP_20261225_113000.json
 #>
@@ -51,6 +52,39 @@ $cAfter    = $m.metrics.after.c_free_gb
 $doneCount  = @($m.steps.PSObject.Properties | Where-Object { $_.Value -eq 'done' }).Count
 $totalSteps = @($m.steps.PSObject.Properties).Count
 
+function New-CollapsibleRow($Metric, $BeforeText, $AfterText, $DeltaText, $DetailText) {
+    return @"
+    <details class="row">
+      <summary>
+        <div class="metric"><span class="chev">&#9656;</span>$(Esc $Metric)</div>
+        <div class="num muted">$BeforeText</div>
+        <div class="num">$AfterText</div>
+        <div class="num ok">$DeltaText</div>
+      </summary>
+      <div class="detail">$(Esc $DetailText)</div>
+    </details>
+"@
+}
+
+$rowsSb = New-Object Text.StringBuilder
+if ($m.PSObject.Properties['summary_rows'] -and @($m.summary_rows).Count -gt 0) {
+    foreach ($r in $m.summary_rows) {
+        [void]$rowsSb.AppendLine((New-CollapsibleRow $r.metric (Esc $r.before) (Esc $r.after) (Esc $r.delta) $r.detail))
+    }
+} else {
+    $hsB  = if ($null -ne $hsBefore)  { "$hsBefore / 100" } else { '&mdash;' }
+    $hsA  = if ($null -ne $hsAfter)   { "$hsAfter / 100" }  else { '&mdash;' }
+    $ramB = if ($null -ne $ramBefore) { "$ramBefore MB" }   else { '&mdash;' }
+    $ramA = if ($null -ne $ramAfter)  { "$ramAfter MB" }    else { '&mdash;' }
+    $cB   = if ($null -ne $cBefore)   { "$cBefore GB" }     else { '&mdash;' }
+    $cA   = if ($null -ne $cAfter)    { "$cAfter GB" }      else { '&mdash;' }
+
+    $switchesTxt = if (@($m.plan.switches).Count -gt 0) { ($m.plan.switches -join ', ') } else { 'None recorded' }
+    [void]$rowsSb.AppendLine((New-CollapsibleRow 'Health Score' $hsB $hsA (Format-Delta $hsBefore $hsAfter 'pts') "Composite system health score before vs. after approved maintenance. Switches: $switchesTxt."))
+    [void]$rowsSb.AppendLine((New-CollapsibleRow 'Free RAM' $ramB $ramA (Format-Delta $ramBefore $ramAfter 'MB') "Available physical memory reported by Win32_OperatingSystem. Post-reboot idle free RAM may be higher once disabled startup apps no longer launch."))
+    [void]$rowsSb.AppendLine((New-CollapsibleRow 'Free C: Space' $cB $cA (Format-Delta $cBefore $cAfter 'GB') "Free space on C: after approved cache/temp cleanup and optional disk-space reclamation."))
+}
+
 $stepPills = New-Object Text.StringBuilder
 foreach ($prop in $m.steps.PSObject.Properties) {
     $dotClass = switch ([string]$prop.Value) {
@@ -89,9 +123,9 @@ $html = @"
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Debloat Report &mdash; $(Esc $hostName)</title>
 <style>
-  :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --fail:#ef4444; }
+  :root { --bg:#0f172a; --card:#1e293b; --card-alt:#162032; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --fail:#ef4444; }
   @media (prefers-color-scheme: light) {
-    :root { --bg:#f8fafc; --card:#ffffff; --border:#e2e8f0; --text:#0f172a; --muted:#64748b; --accent:#0284c7; --ok:#16a34a; --warn:#d97706; --fail:#dc2626; }
+    :root { --bg:#f8fafc; --card:#ffffff; --card-alt:#f1f5f9; --border:#e2e8f0; --text:#0f172a; --muted:#64748b; --accent:#0284c7; --ok:#16a34a; --warn:#d97706; --fail:#dc2626; }
   }
   * { box-sizing:border-box; }
   body { margin:0; padding:40px 20px; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
@@ -99,16 +133,25 @@ $html = @"
   header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:28px; }
   h1 { margin:0; font-size:1.45rem; letter-spacing:-0.01em; }
   .sub { color:var(--muted); font-size:0.85rem; margin-top:4px; }
-  h2 { margin:32px 0 12px; font-size:0.82rem; text-transform:uppercase; letter-spacing:0.08em; color:var(--accent); }
+  h2 { margin:32px 0 12px; font-size:0.82rem; text-transform:uppercase; letter-spacing:0.08em; color:var(--accent); display:flex; justify-content:space-between; align-items:center; }
+  h2 span { color:var(--muted); font-size:0.74rem; text-transform:none; letter-spacing:0; font-weight:400; }
   .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; }
   .kpi { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px 18px; }
   .kpi .k { color:var(--muted); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.06em; }
   .kpi .v { font-size:1.5rem; font-weight:700; margin:6px 0 2px; }
   .kpi .d { font-size:0.85rem; color:var(--ok); font-weight:600; }
-  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:hidden; font-size:0.9rem; }
-  th, td { padding:11px 14px; text-align:left; border-bottom:1px solid var(--border); }
-  th { color:var(--muted); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.05em; font-weight:600; }
-  tr:last-child td { border-bottom:none; }
+  .tbl { background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:hidden; font-size:0.9rem; }
+  .tbl-head, .row summary { display:grid; grid-template-columns:1.5fr 1fr 1fr 1fr; gap:12px; padding:11px 16px; align-items:center; }
+  .tbl-head { color:var(--muted); font-size:0.74rem; text-transform:uppercase; letter-spacing:0.05em; font-weight:600; border-bottom:1px solid var(--border); }
+  .row { border-bottom:1px solid var(--border); }
+  .row:last-child { border-bottom:none; }
+  .row summary { list-style:none; cursor:pointer; user-select:none; transition:background 0.15s; }
+  .row summary::-webkit-details-marker { display:none; }
+  .row summary:hover { background:rgba(148,163,184,0.07); }
+  .metric { display:flex; align-items:center; gap:8px; font-weight:500; }
+  .chev { display:inline-block; color:var(--muted); font-size:0.75rem; transition:transform 0.16s ease; }
+  .row[open] .chev { transform:rotate(90deg); color:var(--accent); }
+  .detail { padding:10px 16px 14px 34px; background:var(--card-alt); border-top:1px solid var(--border); color:var(--muted); font-size:0.85rem; }
   .num { text-align:right; font-variant-numeric:tabular-nums; }
   .ok { color:var(--ok); font-weight:600; }
   .muted { color:var(--muted); }
@@ -164,15 +207,16 @@ $html = @"
     </div>
   </section>
 
-  <h2>Before / After</h2>
-  <table>
-    <thead><tr><th>Metric</th><th class="num">Before</th><th class="num">After</th><th class="num">Delta</th></tr></thead>
-    <tbody>
-      <tr><td>Health Score</td><td class="num muted">$(if($null -ne $hsBefore){"$hsBefore / 100"}else{'&mdash;'})</td><td class="num">$(if($null -ne $hsAfter){"$hsAfter / 100"}else{'&mdash;'})</td><td class="num ok">$(Format-Delta $hsBefore $hsAfter 'pts')</td></tr>
-      <tr><td>Free RAM</td><td class="num muted">$(if($null -ne $ramBefore){"$ramBefore MB"}else{'&mdash;'})</td><td class="num">$(if($null -ne $ramAfter){"$ramAfter MB"}else{'&mdash;'})</td><td class="num ok">$(Format-Delta $ramBefore $ramAfter 'MB')</td></tr>
-      <tr><td>Free C: Space</td><td class="num muted">$(if($null -ne $cBefore){"$cBefore GB"}else{'&mdash;'})</td><td class="num">$(if($null -ne $cAfter){"$cAfter GB"}else{'&mdash;'})</td><td class="num ok">$(Format-Delta $cBefore $cAfter 'GB')</td></tr>
-    </tbody>
-  </table>
+  <h2>Before / After <span>Click any row for details</span></h2>
+  <div class="tbl">
+    <div class="tbl-head">
+      <div>Metric</div>
+      <div class="num">Before</div>
+      <div class="num">After</div>
+      <div class="num">Delta</div>
+    </div>
+$($rowsSb.ToString())
+  </div>
 
   <h2>Highlights</h2>
   <div class="cols">
