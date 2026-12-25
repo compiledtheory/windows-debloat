@@ -36,7 +36,7 @@ ssh -MNf -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
 ssh -O exit -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
 ```
 
-*(On a Windows controller, use the `-EncodedCommand` key setup in [references/ssh-setup.md](./references/ssh-setup.md) — never use `\"` escaping over PowerShell + `ssh`.)*
+*(On a Windows controller, follow the `-EncodedCommand` key setup in [references/ssh-setup.md](./references/ssh-setup.md).)*
 
 ### As an Agent Skill
 

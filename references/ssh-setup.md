@@ -103,11 +103,7 @@ Then execute any script in `scripts/` through [run-remote-ps1.sh](../scripts/run
 
 ### Windows Controller
 
-Windows OpenSSH does **not** support `ControlMaster` Unix-domain sockets (`-MNf -o ControlPath=...`). Use **SSH key authentication** instead so commands run non-interactively without pasting passwords.
-
-> [!CAUTION]
-> **Never pass `\"`-escaped PowerShell commands through `ssh` from PowerShell.**
-> PowerShell does **not** treat `\"` as an escaped quote, so the string terminates early and `;`-separated commands can execute on **your local PC** instead of the remote target. Always build the remote script in a here-string and send it via UTF-16LE Base64 **`-EncodedCommand`**.
+Windows OpenSSH does **not** support `ControlMaster` Unix-domain sockets (`-MNf -o ControlPath=...`). Use **SSH key authentication** instead, sending remote PowerShell commands in a here-string via UTF-16LE Base64 **`-EncodedCommand`**.
 
 ```powershell
 # 1. Generate an SSH key if you don't already have one

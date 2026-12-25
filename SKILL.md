@@ -27,7 +27,7 @@ hardened for low-spec hardware (slow CPUs, 4 GB RAM, 5400 RPM mechanical HDDs).
    - **Never touch during standard cleanup (opt-in with explicit approval only):** Personal files (only surface large files in `audit-disk-space.ps1` and delete only if explicitly approved) and hardware drivers (never uninstall working drivers; only install official Microsoft Update drivers via `update-drivers.ps1` or remove confirmed errored ghost devices when explicitly approved).
 4. **Prevent SSH hangs & local mis-execution:**
    - Do **not** pipe scripts to `powershell -Command -` over Windows OpenSSH (can hang waiting for stdin EOF).
-   - On a Windows controller, **never** pass `\"`-escaped commands to `ssh` from PowerShell — build them in a here-string and send via UTF-16LE Base64 `-EncodedCommand` (see [references/ssh-setup.md](./references/ssh-setup.md)).
+   - On a Windows controller, build remote PowerShell commands in a here-string and send them via UTF-16LE Base64 `-EncodedCommand` (see [references/ssh-setup.md](./references/ssh-setup.md)).
    - Always wrap uninstallers with a per-process timeout (`WaitForExit`) so hidden GUI prompts never hang Session 0.
    - Prefer `Disable-ScheduledTask` / `Unregister-ScheduledTask` over `schtasks.exe /Change`.
 
@@ -70,7 +70,7 @@ git -C "<skill-dir>" status --porcelain
    - **Driver Health & Age Analysis (`audit-drivers.ps1`)** — errored PnP devices (`ConfigManagerErrorCode != 0`), unsigned drivers, outdated key drivers (> 3 yrs), Event Log errors.
    - **100% Disk Diagnostic (`diagnose-disk.ps1`)** — live per-process disk I/O, pagefile pressure, Defender state, SMART/NTFS errors.
    - **Deep Health Metrics (`audit-health-metrics.ps1`)** — memory pressure, idle CPU window, 30-day reliability crashes, laptop battery health.
-4. **Create or resume the manifest** (using the **chosen** `-Mode`, never hardcoded):
+4. **Create or resume the manifest** (using the chosen `-Mode`):
    ```powershell
    # New run (replace 'local' with 'remote' for Remote Mode)
    .\scripts\manage-manifest.ps1 -Action new -Mode <local|remote> -Target <target>
