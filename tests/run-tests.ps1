@@ -64,7 +64,8 @@ function Import-ScriptFunctions([string]$Path, [string[]]$Names) {
     }
     foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
         if (-not $Names -or $Names -contains $fn.Name) {
-            . ([scriptblock]::Create($fn.Extent.Text))
+            $def = $fn.Extent.Text -replace ('^function\s+' + [regex]::Escape($fn.Name)), ("function script:" + $fn.Name)
+            . ([scriptblock]::Create($def))
         }
     }
 }
@@ -206,7 +207,8 @@ try {
     # 14. Integration test: real powershell.exe -File -DryRun with comma -Exclude
     # --------------------------------------------------------------------------
     $psExe = if (Get-Command powershell.exe -ErrorAction SilentlyContinue) { 'powershell.exe' } elseif (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { $null }
-    if ($psExe) {
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($psExe -and $isAdmin) {
         $dryOut = & $psExe -NoProfile -ExecutionPolicy Bypass -File $cleanupPath -Tier2OEM -Exclude 'HPPrinterControl,OneNote,Xbox' -DryRun 2>&1
         $dryText = ($dryOut | Out-String)
         Assert-True ($dryText -match 'EXCLUSIONS ACTIVE \(3\): HPPrinterControl, OneNote, Xbox') 'Test 14a: -File normalized comma-joined -Exclude into 3 items'

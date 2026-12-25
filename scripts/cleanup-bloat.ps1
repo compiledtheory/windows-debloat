@@ -1,4 +1,4 @@
-#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Modular, safe Windows 10/11 debloat and HDD optimization script.
@@ -73,7 +73,15 @@ function Resolve-ExclusionList {
         if ($entry -match '[\x00-\x08\x0B\x0C\x0E-\x1F]') {
             throw "INVALID_EXCLUDE_INPUT: Exclusion entry contains invalid control characters."
         }
-        foreach ($part in ($entry -split ',')) {
+        $normalizedEntry = $entry.Trim()
+        # Strip matching surrounding quotes around an entire entry (e.g. "OneNote, Xbox") before splitting on commas
+        while ($normalizedEntry.Length -ge 2 -and (
+            ($normalizedEntry.StartsWith('"') -and $normalizedEntry.EndsWith('"')) -or
+            ($normalizedEntry.StartsWith("'") -and $normalizedEntry.EndsWith("'"))
+        )) {
+            $normalizedEntry = $normalizedEntry.Substring(1, $normalizedEntry.Length - 2).Trim()
+        }
+        foreach ($part in ($normalizedEntry -split ',')) {
             $t = $part.Trim()
             if (-not $t) { continue }
 
@@ -275,7 +283,7 @@ function Test-ExcludedInventory {
         }
     }
 
-    return ,$violations.ToArray()
+    return $violations.ToArray()
 }
 
 function Restore-ExcludedViolations {
