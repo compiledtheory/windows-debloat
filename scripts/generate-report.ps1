@@ -16,6 +16,8 @@ param(
 
     [string]$HealthMetricsPath,
 
+    [string]$AuditPayloadPath,
+
     [switch]$AuditOnly,
 
     [string]$OutPath
@@ -29,8 +31,8 @@ function Resolve-FsPath([string]$Path) {
     return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 }
 
-if (-not $ManifestPath -and -not $HealthMetricsPath) {
-    throw "Specify -ManifestPath, -HealthMetricsPath (with -AuditOnly), or both."
+if (-not $ManifestPath -and -not $HealthMetricsPath -and -not $AuditPayloadPath) {
+    throw "Specify -ManifestPath, -HealthMetricsPath (with -AuditOnly), -AuditPayloadPath (with -AuditOnly), or a combination."
 }
 
 $m = $null
@@ -42,6 +44,15 @@ if ($ManifestPath) {
     $m = [IO.File]::ReadAllText($ManifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
 }
 
+$ap = $null
+if ($AuditPayloadPath) {
+    $AuditPayloadPath = Resolve-FsPath $AuditPayloadPath
+    if (-not (Test-Path -LiteralPath $AuditPayloadPath)) {
+        throw "Audit payload JSON not found: $AuditPayloadPath"
+    }
+    $ap = [IO.File]::ReadAllText($AuditPayloadPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+}
+
 $hm = $null
 if ($HealthMetricsPath) {
     $HealthMetricsPath = Resolve-FsPath $HealthMetricsPath
@@ -49,9 +60,11 @@ if ($HealthMetricsPath) {
         throw "Health metrics JSON not found: $HealthMetricsPath"
     }
     $hm = [IO.File]::ReadAllText($HealthMetricsPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+} elseif ($ap -and $ap.health_metrics) {
+    $hm = $ap.health_metrics
 }
 
-$isAuditOnly = $AuditOnly.IsPresent -or ($null -eq $m)
+$isAuditOnly = $AuditOnly.IsPresent -or ($null -ne $ap) -or ($null -eq $m)
 
 function Get-UniqueReportPath([string]$Directory, [string]$BaseName) {
     $candidate = Join-Path $Directory "${BaseName}_report.html"
@@ -79,7 +92,7 @@ if (-not $OutPath) {
     } catch {
         throw "Failed to create report directory '$reportsDir': $($_.Exception.Message)"
     }
-    $baseSrc = if ($ManifestPath) { $ManifestPath } else { $HealthMetricsPath }
+    $baseSrc = if ($ManifestPath) { $ManifestPath } elseif ($AuditPayloadPath -and $ap.hostname) { "$($ap.hostname)_$($ap.run_id)" } elseif ($AuditPayloadPath) { $AuditPayloadPath } else { $HealthMetricsPath }
     $baseName = [IO.Path]::GetFileNameWithoutExtension($baseSrc)
     $OutPath = Get-UniqueReportPath -Directory $reportsDir -BaseName $baseName
 } else {
@@ -106,7 +119,7 @@ function Format-Delta($before, $after, $unit) {
     return "${sign}${d} $unit"
 }
 
-$hostName = if ($m -and $m.machine_id -and $m.machine_id.hostname) { $m.machine_id.hostname } elseif ($m -and $m.hostname) { $m.hostname } elseif ($m -and $m.target) { $m.target } elseif ($hm -and $hm.hostname) { $hm.hostname } else { $env:COMPUTERNAME }
+$hostName = if ($m -and $m.machine_id -and $m.machine_id.hostname) { $m.machine_id.hostname } elseif ($m -and $m.hostname) { $m.hostname } elseif ($m -and $m.target) { $m.target } elseif ($ap -and $ap.hostname) { $ap.hostname } elseif ($hm -and $hm.hostname) { $hm.hostname } else { $env:COMPUTERNAME }
 
 $hsBefore   = if ($m) { $m.metrics.before.health_score } else { $null }
 $hsAfter    = if ($m) { $m.metrics.after.health_score } else { $null }
@@ -271,9 +284,81 @@ if ($hm) {
 $titleLabel = if ($isAuditOnly) { "Read-Only Audit Report &mdash; $(Esc $hostName)" } else { "Debloat Report &mdash; $(Esc $hostName)" }
 $badgeText  = if ($isAuditOnly) { 'audit-only (no changes)' } else { [string]$m.status }
 $badgeClass = if ($isAuditOnly) { 'pill-ok' } elseif ($m.status -eq 'completed') { 'pill-ok' } else { 'pill-warn' }
-$subLine    = if ($m) { "Mode: <code>$(Esc $m.mode)</code> &bull; Target: <code>$(Esc $m.target)</code> &bull; Run <code>$(Esc $m.run_id)</code>" } else { "Mode: <code>audit-only</code> &bull; No system modifications performed" }
+$subLine    = if ($ap) { "Mode: <code>audit-only</code> &bull; OS: <code>$(Esc $ap.os_version)</code> &bull; Run <code>$(Esc $ap.run_id)</code> &bull; $(Esc $ap.timestamp)" } elseif ($m) { "Mode: <code>$(Esc $m.mode)</code> &bull; Target: <code>$(Esc $m.target)</code> &bull; Run <code>$(Esc $m.run_id)</code>" } else { "Mode: <code>audit-only</code> &bull; No system modifications performed" }
 
-$kpisHtml = if ($m -and -not $isAuditOnly) {
+$auditOnlyBanner = if ($isAuditOnly) {
+    '<div class="card" style="margin-bottom:18px;border-color:var(--ok);background:rgba(34,197,94,0.08);"><strong>Read-Only Audit:</strong> No remediation, backups, restore points, uninstalls, service/registry edits, cache deletions, driver installs, or filesystem repairs were performed.</div>'
+} else { '' }
+
+$auditFindingsSection = ''
+if ($ap) {
+    $groups = @($ap.findings) | Group-Object -Property category
+    $grpSb = New-Object Text.StringBuilder
+    if ($groups.Count -eq 0) {
+        [void]$grpSb.AppendLine('<div class="card"><p class="muted" style="margin:0;">No issues flagged.</p></div>')
+    } else {
+        foreach ($g in $groups) {
+            [void]$grpSb.AppendLine("<div class=`"card`" style=`"margin-bottom:10px;`"><h3>$(Esc $g.Name)</h3><ul>")
+            foreach ($fi in $g.Group) {
+                $sevCol = switch ($fi.severity) { 'high' { 'var(--fail)' } 'medium' { 'var(--warn)' } default { 'var(--accent)' } }
+                [void]$grpSb.AppendLine("<li><strong style=`"color:$sevCol;`">[$(Esc $fi.severity.ToUpper())]</strong> <strong>$(Esc $fi.title)</strong><br><span class=`"muted`" style=`"font-size:0.84em;`">Evidence: $(Esc $fi.evidence)<br>Recommendation (not executed): $(Esc $fi.recommendation)</span></li>")
+            }
+            [void]$grpSb.AppendLine('</ul></div>')
+        }
+    }
+
+    $bnHtml = if (@($ap.bottlenecks).Count -gt 0) { (@($ap.bottlenecks) | ForEach-Object { "<li>$(Esc $_)</li>" }) -join "`n" } else { '<li class="muted">None detected</li>' }
+    $warnHtml = if (@($ap.warnings).Count -gt 0) { (@($ap.warnings) | ForEach-Object { "<li>$(Esc $_)</li>" }) -join "`n" } else { '<li class="muted">None</li>' }
+    $failHtml = if (@($ap.failed_checks).Count -gt 0) { (@($ap.failed_checks) | ForEach-Object { "<li><code>$(Esc $_.check)</code>: $(Esc $_.error)</li>" }) -join "`n" } else { '<li class="muted">None</li>' }
+
+    $apStepPills = New-Object Text.StringBuilder
+    if ($ap.steps) {
+        foreach ($sp in $ap.steps.PSObject.Properties) {
+            $dc = switch ([string]$sp.Value) { 'done' { 'dot' } 'skipped' { 'dot dot-skip' } 'failed' { 'dot dot-fail' } default { 'dot dot-pend' } }
+            [void]$apStepPills.AppendLine("    <div class=`"step`" title=`"$(Esc $sp.Value)`"><span class=`"$dc`"></span>$(Esc $sp.Name)</div>")
+        }
+    }
+
+    $auditFindingsSection = @"
+  <h2>Findings by Category <span>Recommendations only &mdash; nothing executed</span></h2>
+$($grpSb.ToString())
+  <h2>Bottlenecks, Warnings &amp; Failed Checks</h2>
+  <div class="cols">
+    <div class="card"><h3>Hardware Bottlenecks</h3><ul>$bnHtml</ul></div>
+    <div class="card"><h3>Security &amp; Maintenance Warnings</h3><ul>$warnHtml</ul></div>
+    <div class="card"><h3>Failed / Unavailable Checks</h3><ul>$failHtml</ul></div>
+  </div>
+  <h2>Diagnostic Checks</h2>
+  <div class="steps">
+$($apStepPills.ToString())
+  </div>
+"@
+}
+
+$kpisHtml = if ($ap) {
+    @"
+    <div class="kpi">
+      <div class="k">Health Score</div>
+      <div class="v">$(Esc $ap.health_score) / 100</div>
+      <div class="d">Read-only baseline</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Free RAM</div>
+      <div class="v">$(Esc $ap.free_ram_mb) MB</div>
+      <div class="d">of $(Esc $ap.total_ram_gb) GB total</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Free C: Space</div>
+      <div class="v">$(Esc $ap.c_free_gb) GB</div>
+      <div class="d">$(Esc $ap.c_free_pct)% free</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Findings</div>
+      <div class="v">$(@($ap.findings).Count)</div>
+      <div class="d">$(@($ap.failed_checks).Count) failed check(s)</div>
+    </div>
+"@
+} elseif ($m -and -not $isAuditOnly) {
     @"
     <div class="kpi">
       <div class="k">Health Score</div>
@@ -428,7 +513,11 @@ $html = @"
 $kpisHtml
   </section>
 
+  $auditOnlyBanner
+
 $beforeAfterSection
+
+$auditFindingsSection
 
 $healthMetricsSection
 

@@ -293,12 +293,12 @@ Run [audit-system.ps1](./scripts/audit-system.ps1) and
     - **Idle CPU utilization:** Average/peak CPU and top background consumers over a fixed window (`-CpuSampleSeconds`, default `60`).
     - **Reliability metrics:** Application crashes/hangs, Windows crashes, unexpected shutdowns (`Kernel-Power 41`), WHEA hardware errors, and critical System events over `-DaysBack` (default `30`). *Historical events are baseline context only — never attribute them to cleanup.*
     - **Battery health (laptops):** Design capacity, full charge capacity, wear %, cycle count (where available), and AC/charge status.
-    - **Audit-Only HTML Mode (zero modifications):** Generate a standalone HTML audit report directly without touching any system setting or creating a cleanup plan:
+    - **Audit-Only Mode (read-only by construction):** Require the explicit `-AuditOnly` switch (never inferred from missing approval). `run-audit-only.ps1` sets `WINDEBLOAT_AUDIT_ONLY=1`, which blocks every remediation/backup script (`cleanup-bloat.ps1`, `backup-state.ps1`, `backup-browsers.ps1`, `update-drivers.ps1`, and mutating `migrate-browser.ps1` actions) from executing. Creates a separate `audit-only` manifest (no cleanup/backup steps) and writes a collision-safe standalone HTML report under `Documents\windows-debloat-reports\`:
       ```powershell
-      .\scripts\audit-health-metrics.ps1 -CpuSampleSeconds 60 -DaysBack 30 -JsonOut .\health_audit.json
-      .\scripts\generate-report.ps1 -AuditOnly -HealthMetricsPath .\health_audit.json
+      .\scripts\run-audit-only.ps1 -AuditOnly -IncludeDiskSpace -IncludeDrivers -IncludeDiskDiag -CpuSampleSeconds 30 -DaysBack 30
       ```
-      You can also pass `-HealthMetricsPath` alongside `-ManifestPath` in Step 5 to include all four sections in the full before/after debloat report.
+      *(In Remote Mode, run via SSH only if SSH is already configured — never install OpenSSH Server automatically in audit-only mode.)*
+      You can also pass `-HealthMetricsPath` alongside `-ManifestPath` in Step 5 to include all four deep-metric sections in the full before/after debloat report.
 
 **Flag for review:**
 - **PUPs / Scareware / Adware:** Restoro, CCleaner, Avast/AVG leftovers, McAfee WebAdvisor, Pokki/SweetLabs, Amazon 1Button, Candy Crush

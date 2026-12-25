@@ -35,6 +35,10 @@ param(
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
+if ($env:WINDEBLOAT_AUDIT_ONLY -eq '1') {
+    Write-Output "[ERROR] [AUDIT-ONLY-GUARD] update-drivers.ps1 refused to run while AuditOnly mode is active."
+    exit 2
+}
 
 # 1. Check AC Power status (for Firmware safety guard)
 # Use root\wmi BatteryStatus.PowerOnline first — accurate even when battery is

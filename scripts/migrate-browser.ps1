@@ -39,6 +39,10 @@ param(
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
+if ($env:WINDEBLOAT_AUDIT_ONLY -eq '1' -and $Action -ne 'Info') {
+    Write-Output "[ERROR] [AUDIT-ONLY-GUARD] migrate-browser.ps1 -Action $Action refused while AuditOnly mode is active."
+    exit 2
+}
 
 $script:TargetCatalog = @{
     Brave = @{

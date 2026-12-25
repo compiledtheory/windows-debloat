@@ -20,6 +20,10 @@ param(
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
+if ($env:WINDEBLOAT_AUDIT_ONLY -eq '1') {
+    Write-Output "[ERROR] [AUDIT-ONLY-GUARD] backup-browsers.ps1 refused to run while AuditOnly mode is active."
+    exit 2
+}
 Add-Type -AssemblyName System.Web
 
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'

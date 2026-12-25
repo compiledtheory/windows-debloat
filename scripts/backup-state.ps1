@@ -14,6 +14,10 @@ param(
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
+if ($env:WINDEBLOAT_AUDIT_ONLY -eq '1') {
+    Write-Output "[ERROR] [AUDIT-ONLY-GUARD] backup-state.ps1 refused to run while AuditOnly mode is active."
+    exit 2
+}
 
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $outFile = Join-Path $BackupRoot "SystemStateBackup_$stamp.json"

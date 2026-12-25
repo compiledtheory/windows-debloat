@@ -35,6 +35,10 @@ param(
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
+if ($env:WINDEBLOAT_AUDIT_ONLY -eq '1') {
+    Write-Output "[ERROR] [AUDIT-ONLY-GUARD] cleanup-bloat.ps1 refused to run while AuditOnly mode is active."
+    exit 2
+}
 $script:CleanupErrors = New-Object System.Collections.Generic.List[string]
 
 if ($RequireApprovedPlan -or $ManifestPath) {
