@@ -256,11 +256,94 @@ if ($hm) {
 
     $snapDate = try { ([datetime]$hm.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { $hm.timestamp }
 
+    # Inline SVG chart: Idle CPU utilization over window
+    $cpuSvg = ''
+    if ($cpu.samples -and @($cpu.samples).Count -ge 2) {
+        $pts = @($cpu.samples)
+        $w = 640; $h = 72; $padY = 6
+        $maxVal = [math]::Max(20, [double](($pts | Measure-Object -Maximum).Maximum))
+        $coords = New-Object System.Collections.Generic.List[string]
+        $stepX = $w / [double]($pts.Count - 1)
+        for ($i = 0; $i -lt $pts.Count; $i++) {
+            $x = [math]::Round($i * $stepX, 1)
+            $y = [math]::Round(($h - $padY) - (([double]$pts[$i] / $maxVal) * ($h - ($padY * 2))), 1)
+            [void]$coords.Add("$x,$y")
+        }
+        $polyLine = $coords -join ' '
+        $areaPts  = "0,$h $polyLine $w,$h"
+        $cpuSvg = @"
+      <div class="chart-wrap">
+        <svg viewBox="0 0 $w $h" preserveAspectRatio="none" class="chart-svg" aria-label="Idle CPU Utilization Chart">
+          <polygon points="$areaPts" fill="rgba(56,189,248,0.16)" />
+          <polyline points="$polyLine" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+        </svg>
+        <div class="chart-axis"><span>0s</span><span>Peak scale: $([math]::Round($maxVal,0))%</span><span>$(Esc $cpu.window_seconds)s</span></div>
+      </div>
+"@
+    }
+
+    # Inline SVG chart: Memory breakdown (Used vs Available)
+    $memUsedMb = if ($null -ne $mem.total_ram_mb -and $null -ne $mem.available_mb) { [math]::Round([double]$mem.total_ram_mb - [double]$mem.available_mb, 1) } else { 0 }
+    $memUsedPct = if ($mem.total_ram_mb -and $mem.total_ram_mb -gt 0) { [math]::Round(($memUsedMb / [double]$mem.total_ram_mb) * 100, 1) } else { 0 }
+
+    # Inline SVG bar chart: Boot Time history
+    $bootObj = $hm.boot
+    $bootCardHtml = ''
+    if ($bootObj) {
+        $bootHist = @($bootObj.history)
+        $bootBarsHtml = ''
+        if ($bootHist.Count -gt 0) {
+            $maxBoot = [math]::Max(10, [double](($bootHist | ForEach-Object { [double]$_.boot_s } | Measure-Object -Maximum).Maximum))
+            $barItems = New-Object Text.StringBuilder
+            foreach ($bh in $bootHist) {
+                $bPct = [math]::Round(([double]$bh.boot_s / $maxBoot) * 100, 1)
+                $lbl = if ($bh.timestamp) { $bh.timestamp } else { 'Boot' }
+                [void]$barItems.AppendLine("<div class=`"h-bar-row`"><span class=`"h-bar-lbl`">$(Esc $lbl)</span><div class=`"h-bar-track`"><div class=`"h-bar-fill`" style=`"width:${bPct}%`"></div></div><strong class=`"h-bar-val`">$(Esc $bh.boot_s)s</strong></div>")
+            }
+            $bootBarsHtml = "<div class=`"h-bars`">$($barItems.ToString())</div>"
+        } else {
+            $bootBarsHtml = '<div class="card-foot">Boot duration history unavailable (Diagnostics-Performance Event ID 100 requires elevation or enabled log).</div>'
+        }
+        $latestTxt = if ($null -ne $bootObj.latest_boot_s) { "$($bootObj.latest_boot_s)s" } else { 'N/A' }
+        $mainTxt   = if ($null -ne $bootObj.main_path_s)   { "$($bootObj.main_path_s)s" }   else { 'N/A' }
+        $postTxt   = if ($null -ne $bootObj.post_boot_s)   { "$($bootObj.post_boot_s)s" }   else { 'N/A' }
+        $bootCardHtml = @"
+    <div class="card">
+      <div class="card-head"><h3>Boot Time</h3><span class="chip">$(Esc $latestTxt)</span></div>
+      <div class="metrics-row">
+        <div class="mr"><span>Last Boot</span><strong>$(Esc $bootObj.last_boot_time)</strong></div>
+        <div class="mr"><span>Uptime</span><strong>$(Esc $bootObj.uptime)</strong></div>
+        <div class="mr"><span>Total Boot</span><strong>$(Esc $latestTxt)</strong></div>
+        <div class="mr"><span>Main Path</span><strong>$(Esc $mainTxt)</strong></div>
+        <div class="mr"><span>Post-Boot</span><strong>$(Esc $postTxt)</strong></div>
+      </div>
+      $bootBarsHtml
+    </div>
+"@
+    }
+
+    # Horizontal bars for Reliability counts
+    $relMax = [math]::Max(1, [int]((@($rel.application_crashes, $rel.application_hangs, $rel.windows_crashes, $rel.unexpected_shutdowns, $rel.hardware_errors_whea, $rel.critical_sys_events) | Measure-Object -Maximum).Maximum))
+    $relItems = @(
+        @{ label='App Crashes'; val=[int]$rel.application_crashes; cls=if($rel.application_crashes -gt 0){'h-bar-warn'}else{''} },
+        @{ label='Unexpected Off'; val=[int]$rel.unexpected_shutdowns; cls=if($rel.unexpected_shutdowns -gt 0){'h-bar-warn'}else{''} },
+        @{ label='Critical System'; val=[int]$rel.critical_sys_events; cls=if($rel.critical_sys_events -gt 0){'h-bar-warn'}else{''} },
+        @{ label='OS Crashes'; val=[int]$rel.windows_crashes; cls=if($rel.windows_crashes -gt 0){'h-bar-fail'}else{''} },
+        @{ label='WHEA Hardware'; val=[int]$rel.hardware_errors_whea; cls=if($rel.hardware_errors_whea -gt 0){'h-bar-fail'}else{''} },
+        @{ label='App Hangs'; val=[int]$rel.application_hangs; cls='' }
+    )
+    $relBarsSb = New-Object Text.StringBuilder
+    foreach ($ri in $relItems) {
+        $rp = [math]::Round(($ri.val / [double]$relMax) * 100, 1)
+        [void]$relBarsSb.AppendLine("<div class=`"h-bar-row`"><span class=`"h-bar-lbl`">$(Esc $ri.label)</span><div class=`"h-bar-track`"><div class=`"h-bar-fill $($ri.cls)`" style=`"width:${rp}%`"></div></div><strong class=`"h-bar-val`">$($ri.val)</strong></div>")
+    }
+
     $healthMetricsSection = @"
   <h2>System Health Metrics <span>Read-only snapshot &bull; $(Esc $snapDate)</span></h2>
   <div class="stack">
     <div class="card">
       <div class="card-head"><h3>Memory Pressure</h3><span class="chip">$(Esc $mem.commit_pct)% commit</span></div>
+      <div class="bar-wrap"><div class="bar-head"><span>RAM Used / Total</span><strong>$memUsedMb / $(Esc $mem.total_ram_mb) MB ($memUsedPct%)</strong></div><div class="bar"><div class="bar-fill bar-ok" style="width:${memUsedPct}%"></div></div></div>
       <div class="bar-wrap"><div class="bar-head"><span>Committed / Limit</span><strong>$(Esc $mem.committed_mb) / $(Esc $mem.commit_limit_mb) MB</strong></div><div class="bar"><div class="$commitBarCls" style="width:${commitPctNum}%"></div></div></div>
       <div class="metrics-row">
         <div class="mr"><span>Available RAM</span><strong>$(Esc $mem.available_mb) MB</strong></div>
@@ -277,7 +360,7 @@ if ($hm) {
 
     <div class="card">
       <div class="card-head"><h3>Idle CPU Utilization</h3><span class="chip">$(Esc $cpu.window_seconds)s window</span></div>
-      <div class="bar-wrap"><div class="bar-head"><span>Average Idle CPU</span><strong>$(Esc $cpu.avg_cpu_pct)%</strong></div><div class="bar"><div class="$cpuBarCls" style="width:${cpuAvgNum}%"></div></div></div>
+      $cpuSvg
       <div class="metrics-row">
         <div class="mr"><span>Average CPU</span><strong>$(Esc $cpu.avg_cpu_pct)%</strong></div>
         <div class="mr"><span>Peak CPU</span><strong>$(Esc $cpu.peak_cpu_pct)%</strong></div>
@@ -290,15 +373,12 @@ if ($hm) {
       </details>
     </div>
 
+$bootCardHtml
+
     <div class="card">
       <div class="card-head"><h3>Reliability</h3><span class="chip">Last $(Esc $rel.days_back) days</span></div>
-      <div class="metrics-row metrics-6">
-        <div class="mr"><span>App Crashes</span><strong class="$(if($rel.application_crashes -gt 0){'warn'})">$(Esc $rel.application_crashes)</strong></div>
-        <div class="mr"><span>App Hangs</span><strong>$(Esc $rel.application_hangs)</strong></div>
-        <div class="mr"><span>OS Crashes</span><strong class="$(if($rel.windows_crashes -gt 0){'fail'})">$(Esc $rel.windows_crashes)</strong></div>
-        <div class="mr"><span>Unexpected Off</span><strong class="$(if($rel.unexpected_shutdowns -gt 0){'warn'})">$(Esc $rel.unexpected_shutdowns)</strong></div>
-        <div class="mr"><span>WHEA Errors</span><strong class="$(if($rel.hardware_errors_whea -gt 0){'fail'})">$(Esc $rel.hardware_errors_whea)</strong></div>
-        <div class="mr"><span>Critical Sys</span><strong class="$(if($rel.critical_sys_events -gt 0){'warn'})">$(Esc $rel.critical_sys_events)</strong></div>
+      <div class="h-bars">
+$($relBarsSb.ToString())
       </div>
       <div class="card-foot">Historical baseline context only &mdash; do not attribute to cleanup.</div>
     </div>
@@ -519,6 +599,17 @@ $html = @"
   .kpi .k { color:var(--muted); font-size:0.74rem; font-weight:500; }
   .kpi .v { font-size:1.45rem; font-weight:600; letter-spacing:-0.02em; margin:6px 0 2px; font-variant-numeric:tabular-nums; }
   .kpi .d { font-size:0.8rem; color:var(--muted); font-weight:400; }
+  .chart-wrap { margin-bottom:14px; }
+  .chart-svg { width:100%; height:72px; display:block; background:var(--card-alt); border:1px solid var(--border); border-radius:8px; }
+  .chart-axis { display:flex; justify-content:space-between; font-size:0.72rem; color:var(--muted); margin-top:5px; font-variant-numeric:tabular-nums; }
+  .h-bars { display:flex; flex-direction:column; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--border); }
+  .h-bar-row { display:grid; grid-template-columns:130px 1fr 56px; gap:12px; align-items:center; font-size:0.8rem; }
+  .h-bar-lbl { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+  .h-bar-track { height:7px; background:var(--surface); border-radius:999px; overflow:hidden; }
+  .h-bar-fill { height:100%; background:var(--accent); border-radius:999px; }
+  .h-bar-fill.h-bar-warn { background:var(--warn); }
+  .h-bar-fill.h-bar-fail { background:var(--fail); }
+  .h-bar-val { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
   .stack { display:flex; flex-direction:column; gap:14px; }
   .metrics-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px 20px; padding-top:12px; border-top:1px solid var(--border); }
   .metrics-6 { grid-template-columns:repeat(6,minmax(0,1fr)); }

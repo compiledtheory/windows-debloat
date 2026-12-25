@@ -30,12 +30,13 @@ param(
 $ErrorActionPreference = 'SilentlyContinue'
 
 $result = [ordered]@{
-    timestamp = (Get-Date).ToString('o')
-    hostname  = $env:COMPUTERNAME
-    memory    = [ordered]@{}
-    idle_cpu  = [ordered]@{}
+    timestamp   = (Get-Date).ToString('o')
+    hostname    = $env:COMPUTERNAME
+    memory      = [ordered]@{}
+    idle_cpu    = [ordered]@{}
     reliability = [ordered]@{}
-    battery   = [ordered]@{}
+    battery     = [ordered]@{}
+    boot        = [ordered]@{}
 }
 
 # ==============================================================================
@@ -148,6 +149,7 @@ $result.idle_cpu = [ordered]@{
     sample_count   = $cpuSamples.Count
     avg_cpu_pct    = $avgCpu
     peak_cpu_pct   = $peakCpu
+    samples        = @($cpuSamples)
     top_consumers  = $topBgCpu
 }
 
@@ -234,6 +236,60 @@ if ($batts.Count -eq 0) {
         $(if ($fullMWh) { $fullMWh } else { 'N/A' }),
         $(if ($null -ne $wearPct) { $wearPct } else { 'N/A' }),
         $(if ($null -ne $cycles) { $cycles } else { 'N/A' }))
+}
+
+# ==============================================================================
+# 5. BOOT TIME & UPTIME (Diagnostics-Performance Event ID 100)
+# ==============================================================================
+Write-Output '=== 5. BOOT TIME & UPTIME ==='
+$lastBoot = if ($os -and $os.LastBootUpTime) { $os.LastBootUpTime } else { $null }
+$uptimeStr = if ($lastBoot) {
+    $ut = (Get-Date) - $lastBoot
+    '{0}d {1}h {2}m' -f $ut.Days, $ut.Hours, $ut.Minutes
+} else { 'N/A' }
+
+$bootHistory = New-Object System.Collections.Generic.List[object]
+$bootEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Diagnostics-Performance/Operational'; Id = 100 } -MaxEvents 5 -ErrorAction SilentlyContinue)
+foreach ($ev in $bootEvents) {
+    try {
+        [xml]$xml = $ev.ToXml()
+        $dataMap = @{}
+        foreach ($d in $xml.Event.EventData.Data) {
+            if ($d.Name) { $dataMap[$d.Name] = $d.'#text' }
+        }
+        $btMs = if ($dataMap.ContainsKey('BootTime')) { [int64]$dataMap['BootTime'] } else { $null }
+        $mainMs = if ($dataMap.ContainsKey('MainPathBootTime')) { [int64]$dataMap['MainPathBootTime'] } else { $null }
+        $postMs = if ($dataMap.ContainsKey('BootPostBootTime')) { [int64]$dataMap['BootPostBootTime'] } else { $null }
+        if ($null -ne $btMs) {
+            [void]$bootHistory.Add([ordered]@{
+                timestamp    = $ev.TimeCreated.ToString('yyyy-MM-dd HH:mm')
+                boot_s       = [math]::Round($btMs / 1000, 1)
+                main_path_s  = if ($null -ne $mainMs) { [math]::Round($mainMs / 1000, 1) } else { $null }
+                post_boot_s  = if ($null -ne $postMs) { [math]::Round($postMs / 1000, 1) } else { $null }
+            })
+        }
+    } catch {}
+}
+
+$bootHistOrdered = @($bootHistory)
+[array]::Reverse($bootHistOrdered) # chronological order for charting
+$latestBoot = if ($bootHistory.Count -gt 0) { $bootHistory[0] } else { $null }
+
+$result.boot = [ordered]@{
+    last_boot_time = if ($lastBoot) { $lastBoot.ToString('yyyy-MM-dd HH:mm') } else { $null }
+    uptime         = $uptimeStr
+    events_found   = $bootHistory.Count
+    latest_boot_s  = if ($latestBoot) { $latestBoot.boot_s } else { $null }
+    main_path_s    = if ($latestBoot) { $latestBoot.main_path_s } else { $null }
+    post_boot_s    = if ($latestBoot) { $latestBoot.post_boot_s } else { $null }
+    history        = $bootHistOrdered
+}
+
+Write-Output ("Last Boot: {0} | Uptime: {1}" -f $(if ($lastBoot) { $lastBoot.ToString('yyyy-MM-dd HH:mm') } else { 'N/A' }), $uptimeStr)
+if ($latestBoot) {
+    Write-Output ("Latest Boot Time: {0}s (Main Path: {1}s | Post-Boot: {2}s) | History events: {3}" -f $latestBoot.boot_s, $latestBoot.main_path_s, $latestBoot.post_boot_s, $bootHistory.Count)
+} else {
+    Write-Output 'Diagnostics-Performance Event ID 100 unavailable (requires elevation or log enabled).'
 }
 
 if ($JsonOut) {
