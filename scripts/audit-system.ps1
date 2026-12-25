@@ -131,4 +131,22 @@ Write-Output "=== 8. REMOVABLE UWP APPS ==="
 Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } |
     Select-Object -ExpandProperty Name | Sort-Object
 
+Write-Output "`n=== 9. LAST BOOT TIME (DIAGNOSTICS-PERFORMANCE EVENT 100) ==="
+try {
+    $bootEvt = Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=100 } -MaxEvents 1 -ErrorAction Stop
+    $xml = [xml]$bootEvt.ToXml()
+    $data = @{}
+    foreach ($d in $xml.Event.EventData.Data) { if ($d.Name) { $data[$d.Name] = $d.'#text' } }
+    if ($data.ContainsKey('BootTime')) {
+        $totalS = [math]::Round([double]$data['BootTime'] / 1000, 1)
+        $mainS  = if ($data.ContainsKey('MainPathBootTime')) { [math]::Round([double]$data['MainPathBootTime'] / 1000, 1) } else { $null }
+        $postS  = if ($data.ContainsKey('BootPostBootTime')) { [math]::Round([double]$data['BootPostBootTime'] / 1000, 1) } else { $null }
+        Write-Output ("BootTime_s: {0} | MainPathBootTime_s: {1} | PostBootTime_s: {2} | Recorded: {3}" -f $totalS, $mainS, $postS, $bootEvt.TimeCreated.ToString('o'))
+    } else {
+        Write-Output "(BootTime field not present in Event ID 100)"
+    }
+} catch {
+    Write-Output "(Unavailable - requires Administrator or Diagnostics-Performance log enabled)"
+}
+
 Write-Output "`n=== AUDIT_DONE ==="

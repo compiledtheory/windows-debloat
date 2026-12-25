@@ -240,8 +240,8 @@ switch ($Action) {
             }
             step_details = [ordered]@{}
             metrics      = [ordered]@{
-                before = [ordered]@{ free_ram_mb = $null; c_free_gb = $null; health_score = $null }
-                after  = [ordered]@{ free_ram_mb = $null; c_free_gb = $null; health_score = $null }
+                before = [ordered]@{ free_ram_mb = $null; c_free_gb = $null; health_score = $null; boot_time_s = $null }
+                after  = [ordered]@{ free_ram_mb = $null; c_free_gb = $null; health_score = $null; boot_time_s = $null }
             }
             notes        = @()
         }

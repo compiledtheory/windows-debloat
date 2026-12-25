@@ -91,8 +91,10 @@ $hsBefore  = $m.metrics.before.health_score
 $hsAfter   = $m.metrics.after.health_score
 $ramBefore = $m.metrics.before.free_ram_mb
 $ramAfter  = $m.metrics.after.free_ram_mb
-$cBefore   = $m.metrics.before.c_free_gb
-$cAfter    = $m.metrics.after.c_free_gb
+$cBefore    = $m.metrics.before.c_free_gb
+$cAfter     = $m.metrics.after.c_free_gb
+$bootBefore = $m.metrics.before.boot_time_s
+$bootAfter  = $m.metrics.after.boot_time_s
 
 $doneCount  = @($m.steps.PSObject.Properties | Where-Object { $_.Value -eq 'done' }).Count
 $totalSteps = @($m.steps.PSObject.Properties).Count
@@ -128,6 +130,11 @@ if ($m.PSObject.Properties['summary_rows'] -and @($m.summary_rows).Count -gt 0) 
     [void]$rowsSb.AppendLine((New-CollapsibleRow 'Health Score' $hsB $hsA (Format-Delta $hsBefore $hsAfter 'pts') "Composite system health score before vs. after approved maintenance. Switches: $switchesTxt."))
     [void]$rowsSb.AppendLine((New-CollapsibleRow 'Free RAM' $ramB $ramA (Format-Delta $ramBefore $ramAfter 'MB') "Available physical memory reported by Win32_OperatingSystem. Post-reboot idle free RAM may be higher once disabled startup apps no longer launch."))
     [void]$rowsSb.AppendLine((New-CollapsibleRow 'Free C: Space' $cB $cA (Format-Delta $cBefore $cAfter 'GB') "Free space on C: after approved cache/temp cleanup and optional disk-space reclamation."))
+    if ($null -ne $bootBefore -or $null -ne $bootAfter) {
+        $bootB = if ($null -ne $bootBefore) { "$bootBefore s" } else { '&mdash;' }
+        $bootA = if ($null -ne $bootAfter)  { "$bootAfter s" }  else { '&mdash;' }
+        [void]$rowsSb.AppendLine((New-CollapsibleRow 'Boot Time' $bootB $bootA (Format-Delta $bootBefore $bootAfter 's') "Total boot time from Windows Diagnostics-Performance Event ID 100 (lower is faster; post-reboot measurement recommended)."))
+    }
 }
 
 $stepPills = New-Object Text.StringBuilder
