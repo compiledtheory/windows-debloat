@@ -64,7 +64,8 @@ if ($HealthMetricsPath) {
     $hm = $ap.health_metrics
 }
 
-$isAuditOnly = $AuditOnly.IsPresent -or ($null -ne $ap) -or ($null -eq $m)
+$isCombined  = ($null -ne $m) -and ($null -ne $ap) -and (-not $AuditOnly.IsPresent)
+$isAuditOnly = $AuditOnly.IsPresent -or ($null -eq $m)
 
 function Get-UniqueReportPath([string]$Directory, [string]$BaseName) {
     $candidate = Join-Path $Directory "${BaseName}_report.html"
@@ -415,7 +416,7 @@ $titleLabel = if ($isAuditOnly) { "Read-Only Audit &mdash; $(Esc $hostName)" } e
 $badgeText  = if ($isAuditOnly) { 'Read-only' } else { [string]$m.status }
 $badgeClass = if ($isAuditOnly) { 'pill-ok' } elseif ($m.status -eq 'completed') { 'pill-ok' } else { 'pill-warn' }
 $subDate    = if ($ap -and $ap.timestamp) { try { ([datetime]$ap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { $ap.timestamp } } else { Get-Date -Format 'yyyy-MM-dd HH:mm' }
-$subLine    = if ($ap) { "$(Esc $ap.os_version) &bull; Audit-only &bull; $subDate" } elseif ($m) { "Mode: $(Esc $m.mode) &bull; Target: $(Esc $m.target) &bull; $subDate" } else { "Audit-only &bull; $subDate" }
+$subLine    = if ($isCombined) { "$(Esc $ap.os_version) &bull; Mode: $(Esc $m.mode) &bull; $subDate" } elseif ($ap) { "$(Esc $ap.os_version) &bull; Audit-only &bull; $subDate" } elseif ($m) { "Mode: $(Esc $m.mode) &bull; Target: $(Esc $m.target) &bull; $subDate" } else { "Audit-only &bull; $subDate" }
 
 $auditOnlyBanner = ''
 
@@ -462,7 +463,7 @@ $($apStepPills.ToString())
 "@
 }
 
-$kpisHtml = if ($ap) {
+$kpisHtml = if ($ap -and $isAuditOnly) {
     @"
     <div class="kpi">
       <div class="k">Health Score</div>
@@ -761,6 +762,9 @@ $html = @"
       $ovCrashes = if ($hm) { "$($hm.reliability.application_crashes) in $($hm.reliability.days_back)d" } else { 'N/A' }
       $ovBat = if ($hm -and $hm.battery -and $hm.battery.present) { "$($hm.battery.charge_pct)% ($($hm.battery.status))" } else { 'AC / Desktop' }
       $ovDiskPct = [math]::Min(100, [math]::Max(0, 100 - [double]$ap.c_free_pct))
+      $ovDebloatExtra = if ($isCombined) {
+          "`n$beforeAfterSection`n$highlightsSection`n$notesSection`n$stepsSection"
+      } else { '' }
       @"
   <div class="tabs">
     <input class="tab-radio" type="radio" name="tab" id="tab-overview" checked>
@@ -803,7 +807,7 @@ $kpisHtml
             </table>
           </div>
         </div>
-      </div>
+      </div>$ovDebloatExtra
     </div>
 
     <div class="tab-panel" id="panel-perf">
