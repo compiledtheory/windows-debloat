@@ -298,9 +298,9 @@ if ($hm) {
             foreach ($bh in $bootHist) {
                 $bPct = [math]::Round(([double]$bh.boot_s / $maxBoot) * 100, 1)
                 $lbl = if ($bh.timestamp) { $bh.timestamp } else { 'Boot' }
-                [void]$barItems.AppendLine("<div class=`"h-bar-row`"><span class=`"h-bar-lbl`">$(Esc $lbl)</span><div class=`"h-bar-track`"><div class=`"h-bar-fill`" style=`"width:${bPct}%`"></div></div><strong class=`"h-bar-val`">$(Esc $bh.boot_s)s</strong></div>")
+                [void]$barItems.AppendLine("<div class=`"v-bar-col`"><strong class=`"v-bar-val`">$(Esc $bh.boot_s)s</strong><div class=`"v-bar-track`"><div class=`"v-bar-fill`" style=`"height:${bPct}%`"></div></div><span class=`"v-bar-lbl`">$(Esc $lbl)</span></div>")
             }
-            $bootBarsHtml = "<div class=`"h-bars`">$($barItems.ToString())</div>"
+            $bootBarsHtml = "<div class=`"v-bars`">$($barItems.ToString())</div>"
         } else {
             $bootBarsHtml = '<div class="card-foot">Boot duration history unavailable (Diagnostics-Performance Event ID 100 requires elevation or enabled log).</div>'
         }
@@ -625,6 +625,12 @@ $html = @"
   .chart-wrap { margin-bottom:14px; }
   .chart-svg { width:100%; height:72px; display:block; background:var(--card-alt); border:1px solid var(--border); border-radius:8px; }
   .chart-axis { display:flex; justify-content:space-between; font-size:0.72rem; color:var(--muted); margin-top:5px; font-variant-numeric:tabular-nums; }
+  .v-bars { display:flex; align-items:flex-end; gap:14px; margin-top:14px; padding-top:14px; border-top:1px solid var(--border); }
+  .v-bar-col { flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; gap:6px; }
+  .v-bar-val { font-size:0.78rem; font-weight:600; font-variant-numeric:tabular-nums; }
+  .v-bar-track { width:100%; max-width:56px; height:96px; background:var(--surface); border-radius:6px; display:flex; align-items:flex-end; overflow:hidden; }
+  .v-bar-fill { width:100%; background:var(--accent); border-radius:6px 6px 0 0; min-height:4px; }
+  .v-bar-lbl { font-size:0.7rem; color:var(--muted); text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; font-variant-numeric:tabular-nums; }
   .h-bars { display:flex; flex-direction:column; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--border); }
   .h-bar-row { display:grid; grid-template-columns:130px 1fr 56px; gap:12px; align-items:center; font-size:0.8rem; }
   .h-bar-lbl { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
