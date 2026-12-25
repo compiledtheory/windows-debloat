@@ -108,7 +108,7 @@ the next `pending` step using the saved `plan.switches`, `plan.targets`, and
    `Win32_Product` (triggers MSI repair storms), never trigger full antivirus
    scans, and avoid `winget list` if its source index sync stalls on a slow HDD.
 3. **Safety boundaries:**
-   - **Never touch:** Windows Defender real-time protection, Windows Update core, browser profiles/bookmarks/passwords, OneDrive files, or essential Store apps (Store, Calculator, Photos, Paint, Snipping Tool, Camera, Sticky Notes, Language Packs, codecs).
+   - **Never touch:** Windows Defender real-time protection, Windows Update core, browser profiles/bookmarks/passwords, OneDrive files, lock screen / Windows Spotlight backgrounds (do **not** set `BackgroundAccessApplications\GlobalUserDisabled = 1`), or essential Store apps (Store, Calculator, Photos, Paint, Snipping Tool, Camera, Sticky Notes, Language Packs, codecs).
    - **Never touch during standard cleanup (opt-in with explicit approval only):** Personal files (only surface large files in `audit-disk-space.ps1` and delete only if explicitly approved) and hardware drivers (never uninstall working drivers; only install official Microsoft Update drivers via `update-drivers.ps1` or remove confirmed errored ghost devices when explicitly approved).
 4. **Prevent SSH hangs:**
    - Do **not** pipe scripts to `powershell -Command -` over Windows OpenSSH
@@ -274,7 +274,7 @@ desired, then with the user-approved switches (pass `-Exclude` for any items in
 
 - `-Tier1PUPs` — Stops/disables PUP services, removes PUP/Avast/Piriform/Flash scheduled tasks & `Run` entries, and runs silent uninstallers with timeout guards.
 - `-Tier2OEM` — Stops/disables Lenovo/OEM bloat services, removes `\Lenovo*` tasks, and uninstalls legacy OEM packages.
-- `-Tier3UWPAndTelemetry` — Disables Windows Background Apps globally, News & Interests/Feeds, Game Bar/DVR, Edge Startup Boost/Background Mode, Start Menu Bing search, `ContentDeliveryManager` silent app re-installs, Compatibility Telemetry (`CompatTelRunner`) & CEIP/Feedback/Maps/WER tasks, unused MS services (`MapsBroker`, `PhoneSvc`, `lfsvc`, `WerSvc`, `RetailDemo`, `Fax`, `Xbox*`), and removes unused UWP bloat (Phone Link, Cortana, Bing, Xbox, 3D, etc.).
+- `-Tier3UWPAndTelemetry` — Disables News & Interests/Feeds, Game Bar/DVR, Edge Startup Boost/Background Mode, Start Menu Bing search, `ContentDeliveryManager` silent app re-installs (without touching Windows Spotlight / lock screen backgrounds or `BackgroundAccessApplications\GlobalUserDisabled`), Compatibility Telemetry (`CompatTelRunner`) & CEIP/Feedback/Maps/WER tasks, unused MS services (`MapsBroker`, `PhoneSvc`, `lfsvc`, `WerSvc`, `RetailDemo`, `Fax`, `Xbox*`), and removes unused UWP bloat (Phone Link, Cortana, Bing, Xbox, 3D, etc.).
 - `-ThrottleDefenderAndHDD` — Keeps Defender Real-Time Protection **ON**, caps background scan CPU to 15%, enables idle-only scanning, disables catch-up scans, disables `SysMain` (Superfetch), `DiagTrack`, and Delivery Optimization P2P (`DODownloadMode = 0`).
 - `-DisableOneDriveStartup` — Disables OneDrive auto-start & tasks without deleting user files.
 - `-DisableWSearch` — Stops and disables Windows Search Indexer (`WSearch`) for mechanical HDDs (optional).

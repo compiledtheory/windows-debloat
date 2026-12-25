@@ -16,7 +16,7 @@ Built for constrained hardware (dual-core CPUs, 4 GB RAM, 5400 RPM mechanical HD
 
 ## Safety Boundaries (What It Preserves)
 
-- **Never touched:** Windows Defender real-time protection, core Windows Update functionality, browser passwords/history/bookmarks, OneDrive cloud/local files, and essential Store apps (Microsoft Store, Calculator, Photos, Paint, Snipping Tool, Camera, Sticky Notes, Language Packs, media codecs).
+- **Never touched:** Windows Defender real-time protection, core Windows Update functionality, browser passwords/history/bookmarks, OneDrive cloud/local files, lock screen / Windows Spotlight backgrounds, and essential Store apps (Microsoft Store, Calculator, Photos, Paint, Snipping Tool, Camera, Sticky Notes, Language Packs, media codecs).
 - **Never touched by default cleanup (`cleanup-bloat.ps1`):** Personal files (Documents, Desktop, Downloads, Videos, Pictures), installed games/mods, and working hardware drivers (audio, touchpad, graphics, Wi-Fi/Bluetooth, camera).
 - **Opt-in with explicit approval only:**
   - **Disk-space cleanup:** `audit-disk-space.ps1` is strictly read-only; caches, stalled Steam/game downloads, old app versions, or large user files are only removed if you explicitly approve each item.

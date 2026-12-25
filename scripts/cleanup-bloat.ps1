@@ -174,8 +174,8 @@ if ($Tier3UWPAndTelemetry) {
         Get-Process -Name 'PhoneExperienceHost','CompatTelRunner','Cortana' | Stop-Process -Force
     }
 
-    # Global Background Apps, Taskbar Feeds, Game Bar, Edge Boost, Start Bing Search, ContentDeliveryManager
-    Set-RegDWord 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' 'GlobalUserDisabled' 1
+    # Taskbar Feeds, Game Bar, Edge Boost, Start Bing Search, ContentDeliveryManager (silent app installs only)
+    # NOTE: Do NOT set BackgroundAccessApplications\GlobalUserDisabled = 1 — it breaks Windows 10 Spotlight lock screen backgrounds.
     Set-RegDWord 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Feeds' 'ShellFeedsTaskbarViewMode' 2
     Set-RegDWord 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' 'EnableFeeds' 0
     Set-RegDWord 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0
