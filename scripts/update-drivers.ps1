@@ -228,12 +228,12 @@ if (-not $DryRun -and $driversBefore.Count -gt 0) {
     $driversAfter = @(Get-DriverSnapshot)
     $beforeMap = @{}
     foreach ($d in $driversBefore) { if ($d.DeviceID) { $beforeMap[$d.DeviceID] = $d } }
-    $changes = @()
+    $changes = New-Object System.Collections.Generic.List[object]
     foreach ($d in $driversAfter) {
         if ($d.DeviceID -and $beforeMap.ContainsKey($d.DeviceID)) {
             $prev = $beforeMap[$d.DeviceID]
             if ($prev.DriverVersion -ne $d.DriverVersion -or $prev.InfName -ne $d.InfName) {
-                $changes += [PSCustomObject]@{
+                [void]$changes.Add([PSCustomObject]@{
                     DeviceName    = $d.DeviceName
                     Class         = $d.DeviceClass
                     Provider      = $d.DriverProviderName
@@ -243,7 +243,7 @@ if (-not $DryRun -and $driversBefore.Count -gt 0) {
                     AfterVersion  = $d.DriverVersion
                     AfterDate     = $d.DriverDate
                     AfterInf      = $d.InfName
-                }
+                })
             }
         }
     }

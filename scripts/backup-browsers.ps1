@@ -54,7 +54,7 @@ function Export-ChromiumBookmarksHtml($BookmarksJsonPath, $OutHtmlPath) {
         [void]$sb.AppendLine('<DL><p>')
 
         $script:urlCount = 0
-        function Walk-Node($node, $indent, $isBar = $false) {
+        function ConvertTo-BookmarkHtmlNodes($node, $indent, $isBar = $false) {
             $pad = ' ' * ($indent * 4)
             if ($node.type -eq 'url') {
                 $script:urlCount++
@@ -70,15 +70,15 @@ function Export-ChromiumBookmarksHtml($BookmarksJsonPath, $OutHtmlPath) {
                 [void]$sb.AppendLine("$pad<DT><H3 ADD_DATE=`"$ts`" LAST_MODIFIED=`"$mod`"$bar>$n</H3>")
                 [void]$sb.AppendLine("$pad<DL><p>")
                 if ($node.children) {
-                    foreach ($c in $node.children) { Walk-Node $c ($indent + 1) $false }
+                    foreach ($c in $node.children) { ConvertTo-BookmarkHtmlNodes $c ($indent + 1) $false }
                 }
                 [void]$sb.AppendLine("$pad</DL><p>")
             }
         }
 
-        if ($json.roots.bookmark_bar) { Walk-Node $json.roots.bookmark_bar 1 $true }
-        if ($json.roots.other -and @($json.roots.other.children).Count -gt 0) { Walk-Node $json.roots.other 1 $false }
-        if ($json.roots.synced -and @($json.roots.synced.children).Count -gt 0) { Walk-Node $json.roots.synced 1 $false }
+        if ($json.roots.bookmark_bar) { ConvertTo-BookmarkHtmlNodes $json.roots.bookmark_bar 1 $true }
+        if ($json.roots.other -and @($json.roots.other.children).Count -gt 0) { ConvertTo-BookmarkHtmlNodes $json.roots.other 1 $false }
+        if ($json.roots.synced -and @($json.roots.synced.children).Count -gt 0) { ConvertTo-BookmarkHtmlNodes $json.roots.synced 1 $false }
         [void]$sb.AppendLine('</DL><p>')
 
         [IO.File]::WriteAllText($OutHtmlPath, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
@@ -106,11 +106,10 @@ foreach ($b in $chromiumBrowsers) {
     if (-not (Test-Path $b.Path)) { continue }
 
     # Opera stores profile files directly in root; others use Default / Profile N subfolders
-    $profileDirs = @()
-    if (Test-Path (Join-Path $b.Path 'Bookmarks')) {
-        $profileDirs += Get-Item $b.Path
-    }
-    $profileDirs += Get-ChildItem -Path $b.Path -Directory | Where-Object { $_.Name -match '^(Default|Profile \d+)$' }
+    $profileDirs = @(
+        if (Test-Path (Join-Path $b.Path 'Bookmarks')) { Get-Item $b.Path }
+        Get-ChildItem -Path $b.Path -Directory | Where-Object { $_.Name -match '^(Default|Profile \d+)$' }
+    )
 
     if ($profileDirs.Count -eq 0) { continue }
 
@@ -150,10 +149,11 @@ $geckoBrowsers = @(
     @{ Name='Waterfox';  Path="$env:APPDATA\Waterfox\Profiles" }
 )
 
-$geckoFiles = @('places.sqlite','favicons.sqlite','prefs.js','user.js')
+$geckoFiles = New-Object System.Collections.Generic.List[string]
+@('places.sqlite','favicons.sqlite','prefs.js','user.js') | ForEach-Object { [void]$geckoFiles.Add($_) }
 if ($IncludeCredentials) {
     # Authentication-related files are opt-in only
-    $geckoFiles += @('key4.db','logins.json')
+    @('key4.db','logins.json') | ForEach-Object { [void]$geckoFiles.Add($_) }
 }
 
 foreach ($g in $geckoBrowsers) {

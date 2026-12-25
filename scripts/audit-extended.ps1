@@ -18,15 +18,16 @@ $chromiumUserData = @(
     @{ Browser='Opera';   Path="$env:APPDATA\Opera Software\Opera Stable" },
     @{ Browser='OperaGX'; Path="$env:APPDATA\Opera Software\Opera GX Stable" }
 )
-$extResults = @()
+$extResults = New-Object System.Collections.Generic.List[object]
 foreach ($cr in $chromiumUserData) {
     if (-not (Test-Path $cr.Path)) { continue }
-    $profiles = @()
-    if (Test-Path (Join-Path $cr.Path 'Extensions')) { $profiles += @{ Name='Default'; ExtPath=(Join-Path $cr.Path 'Extensions') } }
-    Get-ChildItem $cr.Path -Directory | Where-Object { $_.Name -match '^(Default|Profile \d+)$' } | ForEach-Object {
-        $ep = Join-Path $_.FullName 'Extensions'
-        if (Test-Path $ep) { $profiles += @{ Name=$_.Name; ExtPath=$ep } }
-    }
+    $profiles = @(
+        if (Test-Path (Join-Path $cr.Path 'Extensions')) { @{ Name='Default'; ExtPath=(Join-Path $cr.Path 'Extensions') } }
+        Get-ChildItem $cr.Path -Directory | Where-Object { $_.Name -match '^(Default|Profile \d+)$' } | ForEach-Object {
+            $ep = Join-Path $_.FullName 'Extensions'
+            if (Test-Path $ep) { @{ Name=$_.Name; ExtPath=$ep } }
+        }
+    )
     foreach ($pr in $profiles) {
         Get-ChildItem $pr.ExtPath -Directory | ForEach-Object {
             $extId = $_.Name
@@ -49,7 +50,7 @@ foreach ($cr in $chromiumUserData) {
                         }
                     }
                 }
-                $extResults += [PSCustomObject]@{ Browser=$cr.Browser; Profile=$pr.Name; Id=$extId; Version=$verDir.Name; Name=$name }
+                [void]$extResults.Add([PSCustomObject]@{ Browser=$cr.Browser; Profile=$pr.Name; Id=$extId; Version=$verDir.Name; Name=$name })
             }
         }
     }
@@ -62,7 +63,7 @@ if (Test-Path $ffRoot) {
         if (Test-Path $ej) {
             $j = [IO.File]::ReadAllText($ej, [Text.Encoding]::UTF8) | ConvertFrom-Json
             $j.addons | Where-Object { $_.type -eq 'extension' -and $_.location -ne 'app-builtin' } | ForEach-Object {
-                $extResults += [PSCustomObject]@{ Browser='Firefox'; Profile=$profName; Id=$_.id; Version=$_.version; Name=$_.defaultLocale.name }
+                [void]$extResults.Add([PSCustomObject]@{ Browser='Firefox'; Profile=$profName; Id=$_.id; Version=$_.version; Name=$_.defaultLocale.name })
             }
         }
     }

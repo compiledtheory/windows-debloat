@@ -147,7 +147,7 @@ function Assert-PlanIntegrity($Manifest) {
     }
 }
 
-function Ensure-StepDetail($Manifest, $StepName) {
+function Initialize-StepDetail($Manifest, $StepName) {
     if (-not $Manifest.PSObject.Properties['step_details']) {
         $Manifest | Add-Member -NotePropertyName 'step_details' -NotePropertyValue ([PSCustomObject]@{})
     }
@@ -278,14 +278,14 @@ switch ($Action) {
         Assert-PlanIntegrity $m
 
         $now = (Get-Date).ToString('o')
-        $interrupted = @()
+        $interrupted = New-Object System.Collections.Generic.List[string]
         foreach ($prop in $m.steps.PSObject.Properties) {
             if ($prop.Value -eq 'in_progress') {
                 $prop.Value = 'interrupted'
-                $det = Ensure-StepDetail $m $prop.Name
+                $det = Initialize-StepDetail $m $prop.Name
                 $det.status = 'interrupted'
                 $det.error  = 'Detected in_progress across session/reboot boundary'
-                $interrupted += $prop.Name
+                [void]$interrupted.Add($prop.Name)
             }
         }
         if ($interrupted.Count -gt 0) {
@@ -330,7 +330,7 @@ switch ($Action) {
                 } else {
                     $m.steps.$Step = $StepStatus
                 }
-                $det = Ensure-StepDetail $m $Step
+                $det = Initialize-StepDetail $m $Step
                 $det.status = $StepStatus
                 if ($StepStatus -eq 'in_progress') {
                     $det.attempts = [int]$det.attempts + 1

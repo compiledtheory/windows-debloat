@@ -1,4 +1,4 @@
-﻿#Requires -RunAsAdministrator
+#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Modular, safe Windows 10/11 debloat and HDD optimization script.
@@ -64,6 +64,18 @@ function Resolve-ExclusionList {
         }
     }
 
+    $stripOuterQuotes = {
+        param([string]$Value)
+        $s = $Value.Trim()
+        while ($s.Length -ge 2 -and (
+            ($s.StartsWith('"') -and $s.EndsWith('"')) -or
+            ($s.StartsWith("'") -and $s.EndsWith("'"))
+        )) {
+            $s = $s.Substring(1, $s.Length - 2).Trim()
+        }
+        return $s
+    }
+
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $result = New-Object System.Collections.Generic.List[string]
 
@@ -73,25 +85,10 @@ function Resolve-ExclusionList {
         if ($entry -match '[\x00-\x08\x0B\x0C\x0E-\x1F]') {
             throw "INVALID_EXCLUDE_INPUT: Exclusion entry contains invalid control characters."
         }
-        $normalizedEntry = $entry.Trim()
         # Strip matching surrounding quotes around an entire entry (e.g. "OneNote, Xbox") before splitting on commas
-        while ($normalizedEntry.Length -ge 2 -and (
-            ($normalizedEntry.StartsWith('"') -and $normalizedEntry.EndsWith('"')) -or
-            ($normalizedEntry.StartsWith("'") -and $normalizedEntry.EndsWith("'"))
-        )) {
-            $normalizedEntry = $normalizedEntry.Substring(1, $normalizedEntry.Length - 2).Trim()
-        }
+        $normalizedEntry = & $stripOuterQuotes $entry
         foreach ($part in ($normalizedEntry -split ',')) {
-            $t = $part.Trim()
-            if (-not $t) { continue }
-
-            # Strip matching surrounding single or double quotes (repeatedly for nested quoting)
-            while ($t.Length -ge 2 -and (
-                ($t.StartsWith('"') -and $t.EndsWith('"')) -or
-                ($t.StartsWith("'") -and $t.EndsWith("'"))
-            )) {
-                $t = $t.Substring(1, $t.Length - 2).Trim()
-            }
+            $t = & $stripOuterQuotes $part
             if (-not $t) { continue }
 
             # Fail safely on unbalanced quotes or catch-all wildcards
@@ -170,9 +167,9 @@ function Test-IsExcluded {
 function Get-ExcludedInventory {
     param([string[]]$Exclusions)
     $inv = [ordered]@{
-        UWP      = @()
-        Services = @()
-        Apps     = @()
+        UWP      = (New-Object System.Collections.Generic.List[object])
+        Services = (New-Object System.Collections.Generic.List[object])
+        Apps     = (New-Object System.Collections.Generic.List[object])
     }
     if (-not $Exclusions -or $Exclusions.Count -eq 0) { return $inv }
 
@@ -187,12 +184,12 @@ function Get-ExcludedInventory {
             }
         }
         if ($matched) {
-            $inv.UWP += [PSCustomObject]@{
+            [void]$inv.UWP.Add([PSCustomObject]@{
                 Name              = $pkg.Name
                 PackageFamilyName = $pkg.PackageFamilyName
                 PackageFullName   = $pkg.PackageFullName
                 InstallLocation   = $pkg.InstallLocation
-            }
+            })
         }
     }
 
@@ -207,12 +204,12 @@ function Get-ExcludedInventory {
             }
         }
         if ($matched) {
-            $inv.Services += [PSCustomObject]@{
+            [void]$inv.Services.Add([PSCustomObject]@{
                 Name        = $svc.Name
                 DisplayName = $svc.DisplayName
                 StartType   = [string]$svc.StartType
                 Status      = [string]$svc.Status
-            }
+            })
         }
     }
 
@@ -234,11 +231,11 @@ function Get-ExcludedInventory {
                 }
             }
             if ($matched) {
-                $inv.Apps += [PSCustomObject]@{
+                [void]$inv.Apps.Add([PSCustomObject]@{
                     DisplayName  = $item.DisplayName
                     PSChildName  = $item.PSChildName
                     RegistryPath = $item.PSPath
-                }
+                })
             }
         }
     }
@@ -405,12 +402,9 @@ function Invoke-RegistryUninstalls($Pattern) {
                 Invoke-UninstallerWithTimeout $_.DisplayName 'msiexec.exe' "/X$($Matches[1]) /qn /norestart" 60
             } elseif (-not $u -and $_.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') {
                 Invoke-UninstallerWithTimeout $_.DisplayName 'msiexec.exe' "/X$($_.PSChildName) /qn /norestart" 60
-            } elseif ($u -match '^"([^"]+)"\s*(.*)$') {
-                $exe = $Matches[1]; $arg = $Matches[2]
-                if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall|/quiet|/qn') { $arg = "$arg /S".Trim() }
-                Invoke-UninstallerWithTimeout $_.DisplayName $exe $arg 90
-            } elseif ($u -match '^(\S+\.exe)\s*(.*)$') {
-                $exe = $Matches[1]; $arg = $Matches[2]
+            } elseif ($u -match '^(?:"([^"]+)"|(\S+\.exe))\s*(.*)$') {
+                $exe = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+                $arg = $Matches[3]
                 if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall|/quiet|/qn') { $arg = "$arg /S".Trim() }
                 Invoke-UninstallerWithTimeout $_.DisplayName $exe $arg 90
             }

@@ -165,12 +165,9 @@ function Get-UninstallEntries([string]$Pattern) {
         'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
         'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
     )
-    $found = @()
-    foreach ($r in $roots) {
-        $items = @(Get-ItemProperty -Path $r -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $Pattern })
-        $found += $items
-    }
-    return $found
+    return @(foreach ($r in $roots) {
+        Get-ItemProperty -Path $r -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $Pattern }
+    })
 }
 
 function Get-DirectoryBytes([string]$Path) {
@@ -180,13 +177,16 @@ function Get-DirectoryBytes([string]$Path) {
     return [int64]$sum
 }
 
-function Test-SafeInstallDir([string]$Path, [string[]]$AllowedRoots) {
+function Test-SafeInstallDir([string]$Path) {
     if (-not $Path) { return $false }
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
-    foreach ($root in $AllowedRoots) {
-        if (-not $root) { continue }
-        $rFull = [IO.Path]::GetFullPath($root).TrimEnd('\')
-        if ($full -ieq $rFull) { return $true }
+    $allowedParents = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) | Where-Object { $_ }
+    foreach ($parent in $allowedParents) {
+        $pFull = [IO.Path]::GetFullPath($parent).TrimEnd('\') + '\'
+        if ($full.StartsWith($pFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $rel = $full.Substring($pFull.Length)
+            if ($rel -and $rel.Length -ge 3) { return $true }
+        }
     }
     return $false
 }
@@ -222,7 +222,7 @@ function Show-BrowserComparison {
 "@
 }
 
-function Apply-BravePolicies {
+function Set-BravePolicies {
     Assert-AdminForMachineChange
     $polPath = 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave'
     $policies = [ordered]@{
@@ -313,7 +313,7 @@ switch ($Action) {
             if ($TargetBrowser -ne 'Brave') {
                 Write-Output "[WARN] -ApplyBravePolicies only applies to Brave; ignoring for $TargetBrowser."
             } else {
-                Apply-BravePolicies
+                Set-BravePolicies
             }
         }
     }
@@ -408,10 +408,9 @@ SECURITY WARNING:
             $exe = $null; $arg = ''
             if ($u -match '(?i)msiexec.*(\{[0-9A-Fa-f-]{36}\})') {
                 $exe = 'msiexec.exe'; $arg = "/X$($Matches[1]) /qn /norestart"
-            } elseif ($u -match '^"([^"]+)"\s*(.*)$') {
-                $exe = $Matches[1]; $arg = $Matches[2]
-            } elseif ($u -match '^(\S+\.exe)\s*(.*)$') {
-                $exe = $Matches[1]; $arg = $Matches[2]
+            } elseif ($u -match '^(?:"([^"]+)"|(\S+\.exe))\s*(.*)$') {
+                $exe = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+                $arg = $Matches[3]
             }
             if (-not $exe -or ($exe -ne 'msiexec.exe' -and -not (Test-Path -LiteralPath $exe))) { continue }
             if ($OldBrowser -in @('Chrome','Edge','Brave') -and $arg -notmatch '--force-uninstall') {
@@ -475,7 +474,7 @@ SECURITY WARNING:
         if ($RemoveLeftovers) {
             foreach ($dir in $spec.InstallDirs) {
                 if (-not (Test-Path -LiteralPath $dir)) { continue }
-                if (-not (Test-SafeInstallDir -Path $dir -AllowedRoots $spec.InstallDirs)) {
+                if (-not (Test-SafeInstallDir -Path $dir)) {
                     [void]$errors.Add("Refused to delete unverified path: $dir")
                     continue
                 }
