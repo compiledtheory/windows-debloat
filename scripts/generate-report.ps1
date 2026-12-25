@@ -12,8 +12,11 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
     [string]$ManifestPath,
+
+    [string]$HealthMetricsPath,
+
+    [switch]$AuditOnly,
 
     [string]$OutPath
 )
@@ -26,12 +29,29 @@ function Resolve-FsPath([string]$Path) {
     return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 }
 
-$ManifestPath = Resolve-FsPath $ManifestPath
-if (-not (Test-Path -LiteralPath $ManifestPath)) {
-    throw "Manifest not found: $ManifestPath"
+if (-not $ManifestPath -and -not $HealthMetricsPath) {
+    throw "Specify -ManifestPath, -HealthMetricsPath (with -AuditOnly), or both."
 }
 
-$m = [IO.File]::ReadAllText($ManifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+$m = $null
+if ($ManifestPath) {
+    $ManifestPath = Resolve-FsPath $ManifestPath
+    if (-not (Test-Path -LiteralPath $ManifestPath)) {
+        throw "Manifest not found: $ManifestPath"
+    }
+    $m = [IO.File]::ReadAllText($ManifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+}
+
+$hm = $null
+if ($HealthMetricsPath) {
+    $HealthMetricsPath = Resolve-FsPath $HealthMetricsPath
+    if (-not (Test-Path -LiteralPath $HealthMetricsPath)) {
+        throw "Health metrics JSON not found: $HealthMetricsPath"
+    }
+    $hm = [IO.File]::ReadAllText($HealthMetricsPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+}
+
+$isAuditOnly = $AuditOnly.IsPresent -or ($null -eq $m)
 
 function Get-UniqueReportPath([string]$Directory, [string]$BaseName) {
     $candidate = Join-Path $Directory "${BaseName}_report.html"
@@ -59,7 +79,8 @@ if (-not $OutPath) {
     } catch {
         throw "Failed to create report directory '$reportsDir': $($_.Exception.Message)"
     }
-    $baseName = [IO.Path]::GetFileNameWithoutExtension($ManifestPath)
+    $baseSrc = if ($ManifestPath) { $ManifestPath } else { $HealthMetricsPath }
+    $baseName = [IO.Path]::GetFileNameWithoutExtension($baseSrc)
     $OutPath = Get-UniqueReportPath -Directory $reportsDir -BaseName $baseName
 } else {
     $OutPath = Resolve-FsPath $OutPath
@@ -85,19 +106,19 @@ function Format-Delta($before, $after, $unit) {
     return "${sign}${d} $unit"
 }
 
-$hostName = if ($m.machine_id -and $m.machine_id.hostname) { $m.machine_id.hostname } elseif ($m.hostname) { $m.hostname } else { $m.target }
+$hostName = if ($m -and $m.machine_id -and $m.machine_id.hostname) { $m.machine_id.hostname } elseif ($m -and $m.hostname) { $m.hostname } elseif ($m -and $m.target) { $m.target } elseif ($hm -and $hm.hostname) { $hm.hostname } else { $env:COMPUTERNAME }
 
-$hsBefore  = $m.metrics.before.health_score
-$hsAfter   = $m.metrics.after.health_score
-$ramBefore = $m.metrics.before.free_ram_mb
-$ramAfter  = $m.metrics.after.free_ram_mb
-$cBefore    = $m.metrics.before.c_free_gb
-$cAfter     = $m.metrics.after.c_free_gb
-$bootBefore = $m.metrics.before.boot_time_s
-$bootAfter  = $m.metrics.after.boot_time_s
+$hsBefore   = if ($m) { $m.metrics.before.health_score } else { $null }
+$hsAfter    = if ($m) { $m.metrics.after.health_score } else { $null }
+$ramBefore  = if ($m) { $m.metrics.before.free_ram_mb } else { $null }
+$ramAfter   = if ($m) { $m.metrics.after.free_ram_mb } else { $null }
+$cBefore    = if ($m) { $m.metrics.before.c_free_gb } else { $null }
+$cAfter     = if ($m) { $m.metrics.after.c_free_gb } else { $null }
+$bootBefore = if ($m) { $m.metrics.before.boot_time_s } else { $null }
+$bootAfter  = if ($m) { $m.metrics.after.boot_time_s } else { $null }
 
-$doneCount  = @($m.steps.PSObject.Properties | Where-Object { $_.Value -eq 'done' }).Count
-$totalSteps = @($m.steps.PSObject.Properties).Count
+$doneCount  = if ($m) { @($m.steps.PSObject.Properties | Where-Object { $_.Value -eq 'done' }).Count } else { 0 }
+$totalSteps = if ($m) { @($m.steps.PSObject.Properties).Count } else { 0 }
 
 function New-CollapsibleRow($Metric, $BeforeText, $AfterText, $DeltaText, $DetailText) {
     return @"
@@ -114,6 +135,7 @@ function New-CollapsibleRow($Metric, $BeforeText, $AfterText, $DeltaText, $Detai
 }
 
 $rowsSb = New-Object Text.StringBuilder
+if ($m) {
 if ($m.PSObject.Properties['summary_rows'] -and @($m.summary_rows).Count -gt 0) {
     foreach ($r in $m.summary_rows) {
         [void]$rowsSb.AppendLine((New-CollapsibleRow $r.metric (Esc $r.before) (Esc $r.after) (Esc $r.delta) $r.detail))
@@ -136,8 +158,10 @@ if ($m.PSObject.Properties['summary_rows'] -and @($m.summary_rows).Count -gt 0) 
         [void]$rowsSb.AppendLine((New-CollapsibleRow 'Boot Time' $bootB $bootA (Format-Delta $bootBefore $bootAfter 's') "Total boot time from Windows Diagnostics-Performance Event ID 100 (lower is faster; post-reboot measurement recommended)."))
     }
 }
+}
 
 $stepPills = New-Object Text.StringBuilder
+if ($m) {
 foreach ($prop in $m.steps.PSObject.Properties) {
     $dotClass = switch ([string]$prop.Value) {
         'done'        { 'dot' }
@@ -149,17 +173,18 @@ foreach ($prop in $m.steps.PSObject.Properties) {
     }
     [void]$stepPills.AppendLine("    <div class=`"step`" title=`"$(Esc $prop.Value)`"><span class=`"$dotClass`"></span>$(Esc $prop.Name)</div>")
 }
+}
 
-$targetsHtml = if (@($m.plan.targets).Count -gt 0) {
+$targetsHtml = if ($m -and @($m.plan.targets).Count -gt 0) {
     (@($m.plan.targets) | ForEach-Object { "<li>$(Esc $_)</li>" }) -join "`n"
 } else { '<li class="muted">None</li>' }
 
-$keepHtml = if (@($m.plan.keep).Count -gt 0) {
+$keepHtml = if ($m -and @($m.plan.keep).Count -gt 0) {
     (@($m.plan.keep) | ForEach-Object { "<li>$(Esc $_)</li>" }) -join "`n"
 } else { '<li class="muted">None</li>' }
 
 $notesSection = ''
-if (@($m.notes).Count -gt 0) {
+if ($m -and @($m.notes).Count -gt 0) {
     $notesItems = (@($m.notes) | ForEach-Object { "<li>$(Esc $_)</li>" }) -join "`n"
     $notesSection = @"
   <h2>Notes</h2>
@@ -167,13 +192,176 @@ if (@($m.notes).Count -gt 0) {
 "@
 }
 
+$healthMetricsSection = ''
+if ($hm) {
+    $mem = $hm.memory
+    $cpu = $hm.idle_cpu
+    $rel = $hm.reliability
+    $bat = $hm.battery
+
+    $pfText = if ($mem.pagefiles -and @($mem.pagefiles).Count -gt 0) {
+        (@($mem.pagefiles) | ForEach-Object { "$($_.name): $($_.current_mb) / $($_.allocated_mb) MB (peak $($_.peak_mb) MB)" }) -join '; '
+    } else { 'None reported' }
+
+    $topMemHtml = if ($mem.top_processes -and @($mem.top_processes).Count -gt 0) {
+        (@($mem.top_processes) | Select-Object -First 8 | ForEach-Object {
+            "<li><code>$(Esc $_.name)</code> (PID $(Esc $_.id)) &mdash; $(Esc $_.ram_mb) MB WS / $(Esc $_.private_mb) MB Private</li>"
+        }) -join "`n"
+    } else { '<li class="muted">No data</li>' }
+
+    $topCpuHtml = if ($cpu.top_consumers -and @($cpu.top_consumers).Count -gt 0) {
+        (@($cpu.top_consumers) | Select-Object -First 8 | ForEach-Object {
+            "<li><code>$(Esc $_.name)</code> (PID $(Esc $_.id)) &mdash; $(Esc $_.cpu_s)s ($(Esc $_.avg_pct)%)</li>"
+        }) -join "`n"
+    } else { '<li class="muted">No processes &gt; 0.05s CPU during window</li>' }
+
+    $batHtml = if ($bat -and $bat.present) {
+        $designTxt = if ($null -ne $bat.design_capacity_mwh) { "$($bat.design_capacity_mwh) mWh" } else { 'N/A' }
+        $fullTxt   = if ($null -ne $bat.full_charge_mwh)     { "$($bat.full_charge_mwh) mWh" }     else { 'N/A' }
+        $wearTxt   = if ($null -ne $bat.wear_pct)            { "$($bat.wear_pct)%" }                else { 'N/A' }
+        $cycTxt    = if ($null -ne $bat.cycle_count)         { "$($bat.cycle_count)" }              else { 'N/A' }
+        "<ul><li><strong>Status:</strong> $(Esc $bat.status) &bull; Charge: $(Esc $bat.charge_pct)% &bull; On AC: $(Esc $bat.on_ac_power)</li><li><strong>Design / Full Capacity:</strong> $(Esc $designTxt) / $(Esc $fullTxt)</li><li><strong>Wear:</strong> $(Esc $wearTxt) &bull; <strong>Cycles:</strong> $(Esc $cycTxt)</li></ul>"
+    } else { '<p class="muted" style="margin:0;font-size:0.9rem;">No battery detected (desktop or not reported).</p>' }
+
+    $healthMetricsSection = @"
+  <h2>Deep Health Metrics <span>Read-only snapshot &bull; $(Esc $hm.timestamp)</span></h2>
+  <div class="cols">
+    <div class="card">
+      <h3>Memory Pressure</h3>
+      <ul>
+        <li><strong>Available:</strong> $(Esc $mem.available_mb) / $(Esc $mem.total_ram_mb) MB</li>
+        <li><strong>Committed:</strong> $(Esc $mem.committed_mb) / $(Esc $mem.commit_limit_mb) MB ($(Esc $mem.commit_pct)%)</li>
+        <li><strong>Pages/sec:</strong> $(Esc $mem.pages_per_sec) &bull; <strong>Compression:</strong> $(Esc $mem.memory_compression_mb) MB</li>
+        <li><strong>Pagefile:</strong> $(Esc $pfText)</li>
+      </ul>
+      <details class="row" style="margin-top:8px;border:1px solid var(--border);border-radius:8px;">
+        <summary style="display:flex;padding:7px 10px;font-size:0.82rem;"><span class="chev">&#9656;</span> Top Memory Processes</summary>
+        <div class="detail" style="padding-left:20px;"><ul>$topMemHtml</ul></div>
+      </details>
+    </div>
+    <div class="card">
+      <h3>Idle CPU Utilization</h3>
+      <ul>
+        <li><strong>Window:</strong> $(Esc $cpu.window_seconds)s ($(Esc $cpu.sample_count) samples)</li>
+        <li><strong>Average CPU:</strong> $(Esc $cpu.avg_cpu_pct)%</li>
+        <li><strong>Peak CPU:</strong> $(Esc $cpu.peak_cpu_pct)%</li>
+      </ul>
+      <details class="row" style="margin-top:8px;border:1px solid var(--border);border-radius:8px;">
+        <summary style="display:flex;padding:7px 10px;font-size:0.82rem;"><span class="chev">&#9656;</span> Top Background Consumers</summary>
+        <div class="detail" style="padding-left:20px;"><ul>$topCpuHtml</ul></div>
+      </details>
+    </div>
+    <div class="card">
+      <h3>Reliability (Last $(Esc $rel.days_back) Days)</h3>
+      <ul>
+        <li><strong>Application crashes:</strong> $(Esc $rel.application_crashes) &bull; <strong>Hangs:</strong> $(Esc $rel.application_hangs)</li>
+        <li><strong>Windows crashes:</strong> $(Esc $rel.windows_crashes) &bull; <strong>Unexpected shutdowns:</strong> $(Esc $rel.unexpected_shutdowns)</li>
+        <li><strong>WHEA hardware errors:</strong> $(Esc $rel.hardware_errors_whea) &bull; <strong>Critical System:</strong> $(Esc $rel.critical_sys_events)</li>
+      </ul>
+      <div class="muted" style="margin-top:8px;font-size:0.78rem;">Historical baseline context only &mdash; do not attribute to cleanup.</div>
+    </div>
+    <div class="card">
+      <h3>Battery Health</h3>
+      $batHtml
+    </div>
+  </div>
+"@
+}
+
+$titleLabel = if ($isAuditOnly) { "Read-Only Audit Report &mdash; $(Esc $hostName)" } else { "Debloat Report &mdash; $(Esc $hostName)" }
+$badgeText  = if ($isAuditOnly) { 'audit-only (no changes)' } else { [string]$m.status }
+$badgeClass = if ($isAuditOnly) { 'pill-ok' } elseif ($m.status -eq 'completed') { 'pill-ok' } else { 'pill-warn' }
+$subLine    = if ($m) { "Mode: <code>$(Esc $m.mode)</code> &bull; Target: <code>$(Esc $m.target)</code> &bull; Run <code>$(Esc $m.run_id)</code>" } else { "Mode: <code>audit-only</code> &bull; No system modifications performed" }
+
+$kpisHtml = if ($m -and -not $isAuditOnly) {
+    @"
+    <div class="kpi">
+      <div class="k">Health Score</div>
+      <div class="v">$(if($null -ne $hsBefore){$hsBefore}else{'?'}) &rarr; $(if($null -ne $hsAfter){$hsAfter}else{'?'})</div>
+      <div class="d">$(Format-Delta $hsBefore $hsAfter 'pts')</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Free RAM</div>
+      <div class="v">$(if($null -ne $ramAfter){"$ramAfter MB"}else{'?'})</div>
+      <div class="d">$(Format-Delta $ramBefore $ramAfter 'MB')</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Free C: Space</div>
+      <div class="v">$(if($null -ne $cAfter){"$cAfter GB"}else{'?'})</div>
+      <div class="d">$(Format-Delta $cBefore $cAfter 'GB')</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Steps Done</div>
+      <div class="v">$doneCount / $totalSteps</div>
+      <div class="d">$(if($m.plan.approved){'Plan verified'}else{'Draft'})</div>
+    </div>
+"@
+} elseif ($hm) {
+    @"
+    <div class="kpi">
+      <div class="k">Memory Commit</div>
+      <div class="v">$(Esc $hm.memory.commit_pct)%</div>
+      <div class="d">$(Esc $hm.memory.available_mb) MB free</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Idle CPU Avg</div>
+      <div class="v">$(Esc $hm.idle_cpu.avg_cpu_pct)%</div>
+      <div class="d">Peak $(Esc $hm.idle_cpu.peak_cpu_pct)%</div>
+    </div>
+    <div class="kpi">
+      <div class="k">App Crashes ($(Esc $hm.reliability.days_back)d)</div>
+      <div class="v">$(Esc $hm.reliability.application_crashes)</div>
+      <div class="d">$(Esc $hm.reliability.unexpected_shutdowns) unexpected shutdown(s)</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Battery</div>
+      <div class="v">$(if($hm.battery.present -and $null -ne $hm.battery.full_charge_mwh){"$($hm.battery.full_charge_mwh) mWh"}elseif($hm.battery.present){"$($hm.battery.charge_pct)%"}else{'N/A'})</div>
+      <div class="d">$(if($hm.battery.present){"$(Esc $hm.battery.status)"}else{'Desktop / AC'})</div>
+    </div>
+"@
+} else { '' }
+
+$beforeAfterSection = if ($m -and -not $isAuditOnly) {
+    @"
+  <h2>Before / After <span>Click any row for details</span></h2>
+  <div class="tbl">
+    <div class="tbl-head">
+      <div>Metric</div>
+      <div class="num">Before</div>
+      <div class="num">After</div>
+      <div class="num">Delta</div>
+    </div>
+$($rowsSb.ToString())
+  </div>
+"@
+} else { '' }
+
+$highlightsSection = if ($m -and -not $isAuditOnly) {
+    @"
+  <h2>Highlights</h2>
+  <div class="cols">
+    <div class="card"><h3>Removed &amp; Cleaned</h3><ul>$targetsHtml</ul></div>
+    <div class="card"><h3>Kept</h3><ul>$keepHtml</ul></div>
+  </div>
+"@
+} else { '' }
+
+$stepsSection = if ($m -and -not $isAuditOnly) {
+    @"
+  <h2>Steps ($doneCount / $totalSteps)</h2>
+  <div class="steps">
+$($stepPills.ToString())
+  </div>
+"@
+} else { '' }
+
 $html = @"
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Debloat Report &mdash; $(Esc $hostName)</title>
+<title>$titleLabel</title>
 <style>
   :root { --bg:#0f172a; --card:#1e293b; --card-alt:#162032; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --fail:#ef4444; }
   @media (prefers-color-scheme: light) {
@@ -231,57 +419,24 @@ $html = @"
   <header>
     <div>
       <h1>$(Esc $hostName)</h1>
-      <div class="sub">Mode: <code>$(Esc $m.mode)</code> &bull; Target: <code>$(Esc $m.target)</code> &bull; Run <code>$(Esc $m.run_id)</code></div>
+      <div class="sub">$subLine</div>
     </div>
-    <span class="pill $(if($m.status -eq 'completed'){'pill-ok'}else{'pill-warn'})">$(Esc $m.status)</span>
+    <span class="pill $badgeClass">$(Esc $badgeText)</span>
   </header>
 
   <section class="kpis">
-    <div class="kpi">
-      <div class="k">Health Score</div>
-      <div class="v">$(if($null -ne $hsBefore){$hsBefore}else{'?'}) &rarr; $(if($null -ne $hsAfter){$hsAfter}else{'?'})</div>
-      <div class="d">$(Format-Delta $hsBefore $hsAfter 'pts')</div>
-    </div>
-    <div class="kpi">
-      <div class="k">Free RAM</div>
-      <div class="v">$(if($null -ne $ramAfter){"$ramAfter MB"}else{'?'})</div>
-      <div class="d">$(Format-Delta $ramBefore $ramAfter 'MB')</div>
-    </div>
-    <div class="kpi">
-      <div class="k">Free C: Space</div>
-      <div class="v">$(if($null -ne $cAfter){"$cAfter GB"}else{'?'})</div>
-      <div class="d">$(Format-Delta $cBefore $cAfter 'GB')</div>
-    </div>
-    <div class="kpi">
-      <div class="k">Steps Done</div>
-      <div class="v">$doneCount / $totalSteps</div>
-      <div class="d">$(if($m.plan.approved){'Plan verified'}else{'Draft'})</div>
-    </div>
+$kpisHtml
   </section>
 
-  <h2>Before / After <span>Click any row for details</span></h2>
-  <div class="tbl">
-    <div class="tbl-head">
-      <div>Metric</div>
-      <div class="num">Before</div>
-      <div class="num">After</div>
-      <div class="num">Delta</div>
-    </div>
-$($rowsSb.ToString())
-  </div>
+$beforeAfterSection
 
-  <h2>Highlights</h2>
-  <div class="cols">
-    <div class="card"><h3>Removed &amp; Cleaned</h3><ul>$targetsHtml</ul></div>
-    <div class="card"><h3>Kept</h3><ul>$keepHtml</ul></div>
-  </div>
+$healthMetricsSection
+
+$highlightsSection
 
 $notesSection
 
-  <h2>Steps ($doneCount / $totalSteps)</h2>
-  <div class="steps">
-$($stepPills.ToString())
-  </div>
+$stepsSection
 
   <footer>
     <span>windows-debloat</span>
