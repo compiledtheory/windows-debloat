@@ -588,7 +588,7 @@ $html = @"
     }
   }
   * { box-sizing:border-box; }
-  body { margin:0; padding:24px 24px 36px; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); line-height:1.45; -webkit-font-smoothing:antialiased; }
+  body { margin:0; padding:24px 24px 36px; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:radial-gradient(900px 340px at 50% -120px, rgba(56,189,248,0.12), transparent 70%), var(--bg); color:var(--text); line-height:1.45; -webkit-font-smoothing:antialiased; }
   .wrap { max-width:1080px; margin:0 auto; }
   header { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:16px; }
   h1 { margin:0; font-size:1.35rem; font-weight:600; letter-spacing:-0.02em; }
@@ -604,12 +604,14 @@ $html = @"
   #tab-overview:checked ~ label[for="tab-overview"],
   #tab-perf:checked ~ label[for="tab-perf"],
   #tab-findings:checked ~ label[for="tab-findings"],
-  #tab-checks:checked ~ label[for="tab-checks"] { color:var(--text); border-bottom-color:var(--accent); font-weight:600; }
+  #tab-checks:checked ~ label[for="tab-checks"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
   #tab-overview:checked ~ #panel-overview,
   #tab-perf:checked ~ #panel-perf,
   #tab-findings:checked ~ #panel-findings,
   #tab-checks:checked ~ #panel-checks { display:block; }
   .ov-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
+  .ov-grid > div { display:flex; flex-direction:column; }
+  .ov-grid > div > .card { flex:1; }
   .ov-grid > .card, .grid-3 > .card, .cols > .card { display:flex; flex-direction:column; height:100%; }
   .ov-list { margin:0; padding:0; list-style:none; }
   .ov-list li { display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-bottom:1px solid var(--border); font-size:0.84rem; }
@@ -621,8 +623,9 @@ $html = @"
   .kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; align-items:stretch; margin-bottom:14px; }
   .kpi { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px 18px; }
   .kpi .k { color:var(--muted); font-size:0.74rem; font-weight:500; }
-  .kpi .v { font-size:1.45rem; font-weight:600; letter-spacing:-0.02em; margin:6px 0 2px; font-variant-numeric:tabular-nums; }
-  .kpi .d { font-size:0.8rem; color:var(--muted); font-weight:400; }
+  .kpi .v { font-size:1.45rem; font-weight:600; letter-spacing:-0.02em; margin:6px 0 2px; font-variant-numeric:tabular-nums; color:var(--text); }
+  .kpi:first-child .v { color:var(--accent); }
+  .kpi .d { font-size:0.8rem; color:var(--ok); font-weight:500; }
   .chart-wrap { margin-bottom:14px; }
   .chart-svg { width:100%; height:72px; display:block; background:var(--card-alt); border:1px solid var(--border); border-radius:8px; }
   .chart-axis { display:flex; justify-content:space-between; font-size:0.72rem; color:var(--muted); margin-top:5px; font-variant-numeric:tabular-nums; }
@@ -683,7 +686,7 @@ $html = @"
   table.mini { width:100%; border-collapse:collapse; font-size:0.8rem; border-top:1px solid var(--border); }
   table.mini th, table.mini td { padding:7px 12px; border-bottom:1px solid var(--border); text-align:left; font-variant-numeric:tabular-nums; }
   table.mini tr:last-child td { border-bottom:none; }
-  table.mini th { color:var(--muted); font-size:0.72rem; font-weight:500; }
+  table.mini th { color:var(--accent); font-size:0.7rem; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; background:rgba(56,189,248,0.06); }
   .finding-group { margin-bottom:18px; }
   .group-title { font-size:0.84rem; font-weight:600; margin-bottom:8px; display:flex; align-items:center; gap:8px; }
   .finding { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px 16px; margin-bottom:10px; }
@@ -711,6 +714,8 @@ $html = @"
   .row[open] .chev { transform:rotate(90deg); color:var(--text); }
   .detail { padding:10px 16px 14px 34px; background:var(--card-alt); border-top:1px solid var(--border); color:var(--muted); font-size:0.84rem; }
   .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .fail { color:var(--fail); font-weight:600; }
+  .warn { color:var(--warn); font-weight:600; }
   .ok { color:var(--ok); font-weight:600; }
   .muted { color:var(--muted); }
   .pill { display:inline-block; padding:4px 10px; border-radius:6px; font-size:0.75rem; font-weight:500; white-space:nowrap; border:1px solid var(--border); }
