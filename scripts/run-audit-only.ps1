@@ -20,7 +20,7 @@ param(
     [switch]$IncludeDrivers,
     [switch]$IncludeDiskDiag,
     [ValidateRange(5, 300)]
-    [int]$CpuSampleSeconds = 30,
+    [int]$CpuSampleSeconds = 60,
     [ValidateRange(1, 90)]
     [int]$DaysBack = 30,
     [string]$RunsDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'runs'),
@@ -130,18 +130,31 @@ try {
     if ($IncludeDrivers)   { $null = Invoke-ReadOnlyCheck -StepName 'audit_drivers' -ScriptFile 'audit-drivers.ps1' }
     if ($IncludeDiskDiag)  { $null = Invoke-ReadOnlyCheck -StepName 'diagnose_disk' -ScriptFile 'diagnose-disk.ps1' }
 
-    # Structured findings (strictly read-only detection + recommendations without executing)
+    # Structured findings + transparent score deductions + audit coverage
     $findings = New-Object System.Collections.Generic.List[object]
     $bottlenecks = New-Object System.Collections.Generic.List[string]
     $warnings = New-Object System.Collections.Generic.List[string]
+    $scoreDeductions = New-Object System.Collections.Generic.List[object]
+    $unavailableMetrics = New-Object System.Collections.Generic.List[string]
 
-    function Add-Finding([string]$Category, [string]$Severity, [string]$Title, [string]$Evidence, [string]$Recommendation) {
+    function Add-Finding([string]$Category, [string]$Severity, [string]$Title, [string]$Evidence, [string]$Recommendation, [string]$Temporal = 'current') {
         [void]$findings.Add([PSCustomObject]@{
             category       = $Category
             severity       = $Severity
             title          = $Title
             evidence       = $Evidence
             recommendation = $Recommendation
+            temporal       = $Temporal
+        })
+    }
+
+    function Add-Deduction([string]$Category, [int]$Points, [string]$Severity, [string]$Reason, [string]$Temporal = 'current') {
+        [void]$scoreDeductions.Add([PSCustomObject]@{
+            category = $Category
+            points   = -$Points
+            severity = $Severity
+            reason   = $Reason
+            temporal = $Temporal
         })
     }
 
@@ -153,17 +166,20 @@ try {
     foreach ($pd in $physDisks) {
         if ($pd.HealthStatus -and $pd.HealthStatus -ne 'Healthy') {
             $score -= 15
-            Add-Finding 'Storage' 'high' "Physical disk unhealthy: $($pd.FriendlyName)" "HealthStatus=$($pd.HealthStatus), OperationalStatus=$($pd.OperationalStatus)" 'Back up important data immediately and inspect SMART health.'
+            Add-Deduction 'Storage' 15 'high' "Physical disk unhealthy: $($pd.FriendlyName)" 'current'
+            Add-Finding 'Storage' 'high' "Physical disk unhealthy: $($pd.FriendlyName)" "HealthStatus=$($pd.HealthStatus), OperationalStatus=$($pd.OperationalStatus)" 'Back up important data immediately and inspect SMART health.' 'current'
             [void]$warnings.Add("Physical disk $($pd.FriendlyName) reports HealthStatus=$($pd.HealthStatus).")
         }
     }
     if ($null -ne $cFreePct -and $cFreePct -lt 15) {
         $score -= 12
-        Add-Finding 'Storage' 'medium' 'Low C: free-space headroom' "C: has $cFreeGb GB free of $cTotalGb GB ($cFreePct%)" 'Review stale temp files, caches, or unused large apps/games before considering cleanup.'
+        Add-Deduction 'Storage' 12 'medium' "C: free space below 15% ($cFreePct%)" 'current'
+        Add-Finding 'Storage' 'medium' 'Low C: free-space headroom' "C: has $cFreeGb GB free of $cTotalGb GB ($cFreePct%)" 'Review stale temp files, caches, or unused large apps/games before considering cleanup.' 'current'
         [void]$bottlenecks.Add("C: free space is $cFreePct% (below recommended 15-20% headroom).")
     } elseif ($null -ne $cFreePct -and $cFreePct -lt 20) {
         $score -= 5
-        Add-Finding 'Storage' 'low' 'Moderate C: free-space headroom' "C: has $cFreeGb GB free of $cTotalGb GB ($cFreePct%)" 'Keep at least 15-20% free for Windows updates and SSD wear-leveling.'
+        Add-Deduction 'Storage' 5 'low' "C: free space below 20% ($cFreePct%)" 'current'
+        Add-Finding 'Storage' 'low' 'Moderate C: free-space headroom' "C: has $cFreeGb GB free of $cTotalGb GB ($cFreePct%)" 'Keep at least 15-20% free for Windows updates and SSD wear-leveling.' 'current'
     }
     if ($hasHdd) {
         [void]$bottlenecks.Add('Rotational HDD detected (consider SSD upgrade for major responsiveness gains).')
@@ -174,7 +190,8 @@ try {
     if ($def) {
         if (-not $def.RealTimeProtectionEnabled) {
             $score -= 15
-            Add-Finding 'Security' 'high' 'Windows Defender Real-Time Protection is OFF' 'RealTimeProtectionEnabled=False' 'Verify whether a trusted third-party antivirus is active; otherwise enable Real-Time Protection.'
+            Add-Deduction 'Security' 15 'high' 'Windows Defender Real-Time Protection is OFF' 'current'
+            Add-Finding 'Security' 'high' 'Windows Defender Real-Time Protection is OFF' 'RealTimeProtectionEnabled=False' 'Verify whether a trusted third-party antivirus is active; otherwise enable Real-Time Protection.' 'current'
             [void]$warnings.Add('Windows Defender Real-Time Protection is disabled.')
         }
     }
@@ -206,12 +223,23 @@ try {
         Add-Finding 'Startup' 'low' 'Moderate startup Run-key count' "$runCount auto-start entries across Run keys" 'Verify all auto-start entries are still needed.'
     }
 
-    # Errored PnP devices
+    # Errored PnP devices (distinguish driver/service errors from hardware failure)
     $pnpErr = @(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode != 0' -ErrorAction SilentlyContinue)
     if ($pnpErr.Count -gt 0) {
-        $score -= [math]::Min(10, $pnpErr.Count * 4)
+        $ded = [math]::Min(10, $pnpErr.Count * 4)
+        $score -= $ded
+        Add-Deduction 'Drivers' $ded 'medium' "$($pnpErr.Count) PnP device(s) reporting non-zero ConfigManagerErrorCode" 'current'
         foreach ($d in $pnpErr) {
-            Add-Finding 'Drivers' 'medium' "Errored PnP device: $($d.Name)" "ConfigManagerErrorCode=$($d.ConfigManagerErrorCode)" 'Inspect device status in Device Manager; do not auto-uninstall working drivers.'
+            $code = [int]$d.ConfigManagerErrorCode
+            $ctx = switch ($code) {
+                32 { 'Driver/service disabled (Code 32) - indicates Windows cannot load the driver because another driver or service may be disabling it; does NOT establish hardware failure.' }
+                22 { 'Device is manually disabled in Device Manager (Code 22) - not a hardware failure.' }
+                28 { 'Drivers are not installed for this device (Code 28) - software/driver gap, not established hardware failure.' }
+                10 { 'Device cannot start (Code 10) - often a driver mismatch or firmware state.' }
+                43 { 'Driver reported a problem and Windows stopped the device (Code 43) - can be driver, power, or hardware related.' }
+                default { "ConfigManagerErrorCode=$code - inspect driver status before assuming hardware failure." }
+            }
+            Add-Finding 'Drivers' 'medium' "PnP driver error: $($d.Name)" "Code $code. $ctx" 'Inspect device properties and driver events in Device Manager before changing drivers.' 'current'
         }
     }
 
@@ -219,30 +247,53 @@ try {
     $ntfsErr = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Ntfs','Microsoft-Windows-Ntfs'; Id = 55; StartTime = (Get-Date).AddDays(-7) } -ErrorAction SilentlyContinue)
     if ($ntfsErr.Count -gt 0) {
         $score -= 10
-        Add-Finding 'Storage' 'high' 'Recent NTFS corruption event (Event ID 55)' "$($ntfsErr.Count) event(s) in last 7 days; latest=$($ntfsErr[0].TimeCreated)" 'Run read-only "chkdsk C: /scan" to assess before considering any offline repair.'
+        Add-Deduction 'Storage' 10 'high' "NTFS Event ID 55 logged ($($ntfsErr.Count)x in last 7 days)" 'historical'
+        Add-Finding 'Storage' 'high' 'Recent NTFS corruption event (Event ID 55)' "$($ntfsErr.Count) event(s) in last 7 days; latest=$($ntfsErr[0].TimeCreated)" 'Run read-only "chkdsk C: /scan" to assess before considering any offline repair.' 'historical'
         [void]$warnings.Add("NTFS Event ID 55 logged in last 7 days (latest: $($ntfsErr[0].TimeCreated)).")
     }
 
-    # Deep health metric findings
+    # Deep health metric findings + unavailable metrics tracking
     if ($hmObj) {
         if ($null -ne $hmObj.memory.commit_pct -and $hmObj.memory.commit_pct -ge 85) {
             $score -= 10
-            Add-Finding 'Memory' 'high' 'High memory commit pressure' "Committed $($hmObj.memory.committed_mb) / $($hmObj.memory.commit_limit_mb) MB ($($hmObj.memory.commit_pct)%)" 'Close heavy background apps or consider upgrading RAM.'
+            Add-Deduction 'Memory' 10 'high' "High memory commit pressure ($($hmObj.memory.commit_pct)%)" 'current'
+            Add-Finding 'Memory' 'high' 'High memory commit pressure' "Committed $($hmObj.memory.committed_mb) / $($hmObj.memory.commit_limit_mb) MB ($($hmObj.memory.commit_pct)%)" 'Close heavy background apps or consider upgrading RAM.' 'current'
             [void]$bottlenecks.Add("Memory commit utilization is $($hmObj.memory.commit_pct)%.")
         }
         if ($hmObj.reliability.application_crashes -ge 10) {
             $score -= 5
-            Add-Finding 'Reliability' 'medium' 'Frequent application crashes (historical baseline)' "$($hmObj.reliability.application_crashes) crashes in last $($hmObj.reliability.days_back) days" 'Inspect Reliability Monitor / Event Viewer for recurring crashing executables.'
+            Add-Deduction 'Reliability' 5 'medium' "$($hmObj.reliability.application_crashes) historical app crashes in last $($hmObj.reliability.days_back) days" 'historical'
+            Add-Finding 'Reliability' 'medium' 'Frequent application crashes (historical baseline)' "$($hmObj.reliability.application_crashes) crashes in last $($hmObj.reliability.days_back) days" 'Inspect the Crash Breakdown table in Performance & Graphs for recurring executables.' 'historical'
         }
         if ($hmObj.reliability.windows_crashes -gt 0) {
             $score -= 8
-            Add-Finding 'Reliability' 'high' 'Recent Windows crash / bugcheck (historical baseline)' "$($hmObj.reliability.windows_crashes) bugcheck event(s) in last $($hmObj.reliability.days_back) days" 'Review crash dump / WER events for faulty drivers or hardware.'
+            Add-Deduction 'Reliability' 8 'high' "$($hmObj.reliability.windows_crashes) Windows crash event(s) in last $($hmObj.reliability.days_back) days" 'historical'
+            Add-Finding 'Reliability' 'high' 'Recent Windows crash / bugcheck (historical baseline)' "$($hmObj.reliability.windows_crashes) bugcheck event(s) in last $($hmObj.reliability.days_back) days" 'Review crash dump / WER events for faulty drivers or hardware.' 'historical'
             [void]$warnings.Add("$($hmObj.reliability.windows_crashes) Windows crash event(s) in last $($hmObj.reliability.days_back) days.")
         }
-        if ($hmObj.battery.present -and $null -ne $hmObj.battery.wear_pct -and $hmObj.battery.wear_pct -ge 30) {
-            Add-Finding 'Battery' 'low' 'Elevated battery wear' "Wear=$($hmObj.battery.wear_pct)% ($($hmObj.battery.full_charge_mwh) / $($hmObj.battery.design_capacity_mwh) mWh)" 'Hardware wear is unaffected by debloating; replace battery if runtime is poor.'
+        if ($hmObj.battery.present) {
+            if ($null -eq $hmObj.battery.design_capacity_mwh) { [void]$unavailableMetrics.Add('Battery Design Capacity / Wear % (not exposed by WMI firmware)') }
+            if ($null -eq $hmObj.battery.cycle_count)         { [void]$unavailableMetrics.Add('Battery Cycle Count (not exposed by WMI firmware)') }
+        }
+        if ($hmObj.boot -and $hmObj.boot.events_found -eq 0) {
+            [void]$unavailableMetrics.Add('Boot Time History (Diagnostics-Performance Event ID 100 unavailable or requires elevation)')
         }
     }
+
+    # Build 5-state Audit Coverage table
+    $coverage = New-Object System.Collections.Generic.List[object]
+    function Add-Coverage([string]$Name, [string]$State, [string]$Detail) {
+        [void]$coverage.Add([PSCustomObject]@{ check = $Name; status = $State; detail = $Detail })
+    }
+    Add-Coverage 'System Inventory' $(if ($steps['audit_system'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Hardware, OS, processes, startup, services, tasks, UWP & Win32 apps'
+    Add-Coverage 'Extended Audit' $(if ($steps['audit_extended'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Browser extensions, proxy/DNS/hosts, power plan, Visual FX, RAM slots'
+    Add-Coverage 'Memory & CPU Metrics' $(if ($steps['audit_health_metrics'] -ne 'done') { 'Failed' } elseif ($hmObj -and $hmObj.idle_cpu.workload_warning) { 'Warning' } else { 'Passed' }) $(if ($hmObj -and $hmObj.idle_cpu.workload_warning) { $hmObj.idle_cpu.workload_warning } else { "Sampled $($CpuSampleSeconds)s window" })
+    Add-Coverage 'Boot Time History' $(if (-not $hmObj -or -not $hmObj.boot -or $hmObj.boot.events_found -eq 0) { 'Unsupported' } else { 'Passed' }) $(if ($hmObj -and $hmObj.boot -and $hmObj.boot.events_found -gt 0) { "$($hmObj.boot.events_found) Diagnostics-Performance event(s)" } else { 'Requires elevation or enabled Diagnostics-Performance log' })
+    Add-Coverage 'Battery Wear / Cycles' $(if (-not $hmObj -or -not $hmObj.battery.present) { 'Skipped' } elseif ($null -eq $hmObj.battery.design_capacity_mwh -or $null -eq $hmObj.battery.cycle_count) { 'Unsupported' } else { 'Passed' }) $(if ($hmObj -and $hmObj.battery.present) { 'Partial WMI exposure on this hardware' } else { 'No battery present' })
+    Add-Coverage 'NTFS / PnP Device Errors' $(if ($ntfsErr.Count -gt 0 -or $pnpErr.Count -gt 0) { 'Warning' } else { 'Passed' }) "NTFS 55=$($ntfsErr.Count), Errored PnP=$($pnpErr.Count)"
+    Add-Coverage 'Disk-Space Analysis' $(if ($steps['audit_disk_space'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_disk_space'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional targeted directory scan'
+    Add-Coverage 'Driver Age Audit' $(if ($steps['audit_drivers'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_drivers'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional driver health/age inspection'
+    Add-Coverage 'Live Disk Diagnostic' $(if ($steps['diagnose_disk'] -eq 'skipped') { 'Skipped' } elseif ($steps['diagnose_disk'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional 100% disk/CPU I/O probe'
 
     if ($failedChecks.Count -gt 0) {
         foreach ($fc in $failedChecks) {
@@ -305,8 +356,11 @@ try {
         run_id            = $runId
         timestamp         = $now
         mode              = 'audit-only'
-        health_score      = $score
-        findings          = $findings
+        health_score        = $score
+        score_deductions    = $scoreDeductions
+        unavailable_metrics = $unavailableMetrics
+        coverage            = $coverage
+        findings            = $findings
         bottlenecks       = $bottlenecks
         warnings          = $warnings
         failed_checks     = $failedChecks

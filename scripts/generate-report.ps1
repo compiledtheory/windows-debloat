@@ -238,7 +238,7 @@ if ($hm) {
         $designTxt = if ($null -ne $bat.design_capacity_mwh) { "$($bat.design_capacity_mwh) mWh" } else { 'N/A' }
         $fullTxt   = if ($null -ne $bat.full_charge_mwh)     { "$($bat.full_charge_mwh) mWh" }     else { 'N/A' }
         $wearTxt   = if ($null -ne $bat.wear_pct)            { "$($bat.wear_pct)%" }                else { 'N/A' }
-        $cycTxt    = if ($null -ne $bat.cycle_count)         { "$($bat.cycle_count)" }              else { 'N/A' }
+        $cycTxt    = if ($null -ne $bat.cycle_count)         { "$($bat.cycle_count)" }              else { 'Unavailable' }
         $chgNum    = if ($null -ne $bat.charge_pct)          { [math]::Min(100, [math]::Max(0, [double]$bat.charge_pct)) } else { 0 }
         $batBarCls = if ($chgNum -le 20) { 'bar-fill bar-fail' } elseif ($chgNum -le 45) { 'bar-fill bar-warn' } else { 'bar-fill bar-ok' }
         @"
@@ -338,6 +338,18 @@ if ($hm) {
         [void]$relBarsSb.AppendLine("<div class=`"h-bar-row`"><span class=`"h-bar-lbl`">$(Esc $ri.label)</span><div class=`"h-bar-track`"><div class=`"h-bar-fill $($ri.cls)`" style=`"width:${rp}%`"></div></div><strong class=`"h-bar-val`">$($ri.val)</strong></div>")
     }
 
+    $cpuWarnHtml = if ($cpu.workload_warning) {
+        "<div class=`"card-foot`" style=`"color:var(--warn);margin-bottom:10px;`">$(Esc $cpu.workload_warning)</div>"
+    } else { '' }
+
+    $crashRows = if ($rel.crash_breakdown -and @($rel.crash_breakdown).Count -gt 0) {
+        (@($rel.crash_breakdown) | Select-Object -First 10 | ForEach-Object {
+            $recTxt = if ($_.recurring) { 'Yes' } else { 'No' }
+            $instTxt = if ($_.installed) { 'Yes' } else { 'No' }
+            "<tr><td><strong>$(Esc $_.executable)</strong></td><td class=`"muted`">$(Esc $_.publisher)</td><td class=`"num`">$(Esc $_.count)</td><td class=`"num muted`">$(Esc $_.latest)</td><td class=`"num`">$recTxt</td><td class=`"num`">$instTxt</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="6" class="muted">No application crashes recorded in this window.</td></tr>' }
+
     $healthMetricsSection = @"
   <h2>System Health Metrics <span>$(Esc $snapDate)</span></h2>
   <div class="stack">
@@ -359,6 +371,7 @@ if ($hm) {
 
     <div class="card">
       <div class="card-head"><h3>Idle CPU Utilization</h3><span class="chip">$(Esc $cpu.window_seconds)s window</span></div>
+      $cpuWarnHtml
       $cpuSvg
       <div class="metrics-row">
         <div class="mr"><span>Average CPU</span><strong>$(Esc $cpu.avg_cpu_pct)%</strong></div>
@@ -384,6 +397,10 @@ $bootCardHtml
         <div class="mr"><span>WHEA Errors</span><strong class="$(if($rel.hardware_errors_whea -gt 0){'fail'})">$(Esc $rel.hardware_errors_whea)</strong></div>
         <div class="mr"><span>Critical Sys</span><strong class="$(if($rel.critical_sys_events -gt 0){'warn'})">$(Esc $rel.critical_sys_events)</strong></div>
       </div>
+      <details class="sub-details">
+        <summary><span class="chev">&#9656;</span> Application Crash Breakdown</summary>
+        <table class="mini"><thead><tr><th>Executable</th><th>Publisher</th><th class="num">Count</th><th class="num">Latest</th><th class="num">Recurring</th><th class="num">Installed</th></tr></thead><tbody>$crashRows</tbody></table>
+      </details>
     </div>
 
     <div class="card">
@@ -802,11 +819,36 @@ $auditFindingsSection
     </div>
 
     <div class="tab-panel" id="panel-checks">
+      <h2>Audit Coverage</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead>
+          <tbody>$(if ($ap.coverage -and @($ap.coverage).Count -gt 0) {
+              (@($ap.coverage) | ForEach-Object {
+                  $sc = switch ($_.status) { 'Passed' { 'ok' } 'Warning' { 'warn' } 'Failed' { 'fail' } default { 'muted' } }
+                  "<tr><td><strong>$(Esc $_.check)</strong></td><td><span class=`"$sc`">$(Esc $_.status)</span></td><td class=`"muted`">$(Esc $_.detail)</td></tr>"
+              }) -join "`n"
+          } else { '<tr><td colspan="3" class="muted">No coverage data</td></tr>' })</tbody>
+        </table>
+      </div>
+
+      <h2>Health Score Breakdown <span>$(Esc $ap.health_score) / 100 (starting from 100)</span></h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Category</th><th>Reason</th><th>Severity</th><th>Type</th><th class="num">Points</th></tr></thead>
+          <tbody>$(if ($ap.score_deductions -and @($ap.score_deductions).Count -gt 0) {
+              (@($ap.score_deductions) | ForEach-Object {
+                  "<tr><td><strong>$(Esc $_.category)</strong></td><td>$(Esc $_.reason)</td><td class=`"muted`">$(Esc $_.severity)</td><td class=`"muted`">$(Esc $_.temporal)</td><td class=`"num warn`">$(Esc $_.points)</td></tr>"
+              }) -join "`n"
+          } else { '<tr><td colspan="5" class="muted">No deductions (100/100)</td></tr>' })</tbody>
+        </table>
+      </div>
+
       <h2>Posture Summary</h2>
       <div class="grid-3">
         <div class="card"><div class="card-head"><h3>Hardware Bottlenecks</h3><span class="chip">$(@($ap.bottlenecks).Count)</span></div><ul class="clean">$(if(@($ap.bottlenecks).Count -gt 0){(@($ap.bottlenecks)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None detected</li>'})</ul></div>
         <div class="card"><div class="card-head"><h3>Warnings</h3><span class="chip">$(@($ap.warnings).Count)</span></div><ul class="clean">$(if(@($ap.warnings).Count -gt 0){(@($ap.warnings)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
-        <div class="card"><div class="card-head"><h3>Failed Checks</h3><span class="chip">$(@($ap.failed_checks).Count)</span></div><ul class="clean">$(if(@($ap.failed_checks).Count -gt 0){(@($ap.failed_checks)|ForEach-Object{"<li><strong>$(Esc $_.check)</strong> &mdash; $(Esc $_.error)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
+        <div class="card"><div class="card-head"><h3>Unavailable Metrics</h3><span class="chip">$(@($ap.unavailable_metrics).Count)</span></div><ul class="clean">$(if($ap.unavailable_metrics -and @($ap.unavailable_metrics).Count -gt 0){(@($ap.unavailable_metrics)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
       </div>
     </div>
   </div>

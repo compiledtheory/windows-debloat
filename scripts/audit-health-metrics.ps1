@@ -145,12 +145,22 @@ Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
 $topBgCpu = @($procDeltas | Sort-Object cpu_s -Descending | Select-Object -First 10)
 
 $result.idle_cpu = [ordered]@{
-    window_seconds = $elapsedS
-    sample_count   = $cpuSamples.Count
-    avg_cpu_pct    = $avgCpu
-    peak_cpu_pct   = $peakCpu
-    samples        = @($cpuSamples)
-    top_consumers  = $topBgCpu
+    window_seconds   = $elapsedS
+    sample_count     = $cpuSamples.Count
+    avg_cpu_pct      = $avgCpu
+    peak_cpu_pct     = $peakCpu
+    samples          = @($cpuSamples)
+    workload_warning = $(
+        $activeHeavy = @($topBgCpu | Where-Object { $_.name -match 'Code|Antigravity|brave|chrome|msedge|firefox|devenv|OBS|Resolve|Photoshop|Lightroom|steam' -and $_.avg_pct -ge 1.0 })
+        if ($avgCpu -ge 15 -or $activeHeavy.Count -gt 0 -or $elapsedS -lt 30) {
+            $reasons = @()
+            if ($elapsedS -lt 30) { $reasons += "short ${elapsedS}s window (< 60s recommended)" }
+            if ($avgCpu -ge 15) { $reasons += "elevated avg CPU ($avgCpu%)" }
+            if ($activeHeavy.Count -gt 0) { $reasons += "active foreground/user apps detected ($((@($activeHeavy | ForEach-Object { $_.name } | Select-Object -Unique)) -join ', '))" }
+            "Not a clean idle baseline: " + ($reasons -join '; ') + "."
+        } else { $null }
+    )
+    top_consumers    = $topBgCpu
 }
 
 Write-Output ("Window: {0}s ({1} samples) | Avg CPU: {2}% | Peak CPU: {3}%" -f $elapsedS, $cpuSamples.Count, $avgCpu, $peakCpu)
@@ -174,6 +184,60 @@ $unexpShut  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderNam
 $hwErrors   = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WHEA-Logger'; StartTime = $cutoff } -ErrorAction SilentlyContinue)
 $critSys    = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1; StartTime = $cutoff } -ErrorAction SilentlyContinue)
 
+# Group application crashes by executable with publisher, recurring flag, and installed status
+$crashGroups = @{}
+foreach ($ev in $appCrashes) {
+    $msg = [string]$ev.Message
+    $exe = 'Unknown'
+    $modPath = $null
+    if ($msg -match '(?i)(?:Faulting application name|Nazwa aplikacji powoduj.cej b..d):\s*([^\r\n,]+)') {
+        $exe = $Matches[1].Trim()
+    }
+    if ($msg -match '(?i)(?:Faulting application path|.cie.ka aplikacji powoduj.cej b..d):\s*([^\r\n]+)') {
+        $modPath = $Matches[1].Trim()
+    }
+    if (-not $crashGroups.ContainsKey($exe)) {
+        $crashGroups[$exe] = [ordered]@{
+            exe       = $exe
+            path      = $modPath
+            count     = 0
+            latest    = $ev.TimeCreated
+        }
+    }
+    $crashGroups[$exe].count++
+    if ($ev.TimeCreated -gt $crashGroups[$exe].latest) {
+        $crashGroups[$exe].latest = $ev.TimeCreated
+        if ($modPath) { $crashGroups[$exe].path = $modPath }
+    }
+}
+
+$crashBreakdown = @(foreach ($k in ($crashGroups.Keys | Sort-Object { $crashGroups[$_].count } -Descending)) {
+    $cg = $crashGroups[$k]
+    $foundPath = $null
+    if ($cg.path -and (Test-Path -LiteralPath $cg.path)) { $foundPath = $cg.path }
+    if (-not $foundPath -and $cg.exe -ne 'Unknown') {
+        foreach ($d in @("$env:SystemRoot\System32", "$env:SystemRoot\SysWOW64")) {
+            $cand = Join-Path $d $cg.exe
+            if (Test-Path -LiteralPath $cand) { $foundPath = $cand; break }
+        }
+    }
+    $pub = 'Unknown'
+    if ($foundPath) {
+        try {
+            $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($foundPath)
+            if ($vi.CompanyName) { $pub = $vi.CompanyName.Trim() }
+        } catch {}
+    }
+    [ordered]@{
+        executable = $cg.exe
+        publisher  = $pub
+        count      = $cg.count
+        latest     = $cg.latest.ToString('yyyy-MM-dd HH:mm')
+        recurring  = ($cg.count -ge 2)
+        installed  = [bool]$foundPath
+    }
+})
+
 $relSummary = [ordered]@{
     days_back            = $DaysBack
     application_crashes  = $appCrashes.Count
@@ -182,6 +246,7 @@ $relSummary = [ordered]@{
     unexpected_shutdowns = $unexpShut.Count
     hardware_errors_whea = $hwErrors.Count
     critical_sys_events  = $critSys.Count
+    crash_breakdown      = $crashBreakdown
 }
 $result.reliability = $relSummary
 
@@ -209,7 +274,7 @@ if ($batts.Count -eq 0) {
     $designMWh = if ($static -and $static.DesignedCapacity -gt 0) { [int]$static.DesignedCapacity } else { $null }
     $fullMWh   = if ($full -and $full.FullChargedCapacity -gt 0) { [int]$full.FullChargedCapacity } else { $null }
     $wearPct   = if ($designMWh -and $fullMWh) { [math]::Round((1 - ($fullMWh / $designMWh)) * 100, 1) } else { $null }
-    $cycles    = if ($cycle) { [int]$cycle.CycleCount } else { $null }
+    $cycles    = if ($cycle -and $cycle.CycleCount -gt 0) { [int]$cycle.CycleCount } else { $null }
     $onAc      = if ($statWmi) { [bool]$statWmi.PowerOnline } else { $null }
 
     $statusMap = @{
