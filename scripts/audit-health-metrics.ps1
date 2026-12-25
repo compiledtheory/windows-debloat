@@ -271,8 +271,10 @@ foreach ($ev in $bootEvents) {
     } catch {}
 }
 
-$bootHistOrdered = @($bootHistory)
-[array]::Reverse($bootHistOrdered) # chronological order for charting
+$bootHistOrdered = @()
+for ($i = $bootHistory.Count - 1; $i -ge 0; $i--) {
+    $bootHistOrdered += $bootHistory[$i]
+}
 $latestBoot = if ($bootHistory.Count -gt 0) { $bootHistory[0] } else { $null }
 
 $result.boot = [ordered]@{

@@ -265,8 +265,8 @@ if ($hm) {
         $coords = New-Object System.Collections.Generic.List[string]
         $stepX = $w / [double]($pts.Count - 1)
         for ($i = 0; $i -lt $pts.Count; $i++) {
-            $x = [math]::Round($i * $stepX, 1)
-            $y = [math]::Round(($h - $padY) - (([double]$pts[$i] / $maxVal) * ($h - ($padY * 2))), 1)
+            $x = ([math]::Round($i * $stepX, 1)).ToString([Globalization.CultureInfo]::InvariantCulture)
+            $y = ([math]::Round(($h - $padY) - (([double]$pts[$i] / $maxVal) * ($h - ($padY * 2))), 1)).ToString([Globalization.CultureInfo]::InvariantCulture)
             [void]$coords.Add("$x,$y")
         }
         $polyLine = $coords -join ' '
@@ -391,13 +391,14 @@ $($relBarsSb.ToString())
 "@
 }
 
-$titleLabel = if ($isAuditOnly) { "Read-Only Audit Report &mdash; $(Esc $hostName)" } else { "Debloat Report &mdash; $(Esc $hostName)" }
-$badgeText  = if ($isAuditOnly) { 'audit-only (no changes)' } else { [string]$m.status }
+$titleLabel = if ($isAuditOnly) { "Read-Only Audit &mdash; $(Esc $hostName)" } else { "Debloat Report &mdash; $(Esc $hostName)" }
+$badgeText  = if ($isAuditOnly) { 'Read-only' } else { [string]$m.status }
 $badgeClass = if ($isAuditOnly) { 'pill-ok' } elseif ($m.status -eq 'completed') { 'pill-ok' } else { 'pill-warn' }
-$subLine    = if ($ap) { "Mode: <code>audit-only</code> &bull; OS: <code>$(Esc $ap.os_version)</code> &bull; Run <code>$(Esc $ap.run_id)</code> &bull; $(Esc $ap.timestamp)" } elseif ($m) { "Mode: <code>$(Esc $m.mode)</code> &bull; Target: <code>$(Esc $m.target)</code> &bull; Run <code>$(Esc $m.run_id)</code>" } else { "Mode: <code>audit-only</code> &bull; No system modifications performed" }
+$subDate    = if ($ap -and $ap.timestamp) { try { ([datetime]$ap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { $ap.timestamp } } else { Get-Date -Format 'yyyy-MM-dd HH:mm' }
+$subLine    = if ($ap) { "$(Esc $ap.os_version) &bull; Audit-only &bull; $subDate" } elseif ($m) { "Mode: $(Esc $m.mode) &bull; Target: $(Esc $m.target) &bull; $subDate" } else { "Audit-only &bull; $subDate" }
 
 $auditOnlyBanner = if ($isAuditOnly) {
-    '<div class="banner"><strong>Read-Only Audit:</strong> No remediation, backups, restore points, uninstalls, service or registry changes, cache deletions, driver installs, or filesystem repairs were performed.</div>'
+    '<div class="notice"><strong>Read-Only Mode:</strong> No remediation, backups, uninstalls, service/registry changes, cache deletions, or repairs were performed.</div>'
 } else { '' }
 
 $auditFindingsSection = ''
@@ -585,12 +586,32 @@ $html = @"
     }
   }
   * { box-sizing:border-box; }
-  body { margin:0; padding:36px 24px 56px; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; -webkit-font-smoothing:antialiased; }
+  body { margin:0; padding:24px 24px 36px; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); line-height:1.45; -webkit-font-smoothing:antialiased; }
   .wrap { max-width:1080px; margin:0 auto; }
-  header { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding-bottom:20px; margin-bottom:24px; border-bottom:1px solid var(--border); }
-  h1 { margin:0; font-size:1.5rem; font-weight:600; letter-spacing:-0.02em; }
-  .sub { color:var(--muted); font-size:0.84rem; margin-top:6px; display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }
-  h2 { margin:32px 0 12px; font-size:0.76rem; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:16px; }
+  h1 { margin:0; font-size:1.35rem; font-weight:600; letter-spacing:-0.02em; }
+  .sub { color:var(--muted); font-size:0.82rem; margin-top:2px; }
+  .notice { margin:14px 0; padding:9px 14px; border-radius:8px; border:1px solid var(--border); background:var(--card); font-size:0.8rem; color:var(--muted); }
+  .notice strong { color:var(--text); }
+  .tabs { display:flex; flex-wrap:wrap; }
+  .tab-radio { display:none; }
+  .tab-lbl { padding:8px 14px; font-size:0.82rem; font-weight:500; color:var(--muted); cursor:pointer; border-bottom:2px solid transparent; margin-right:4px; user-select:none; }
+  .tab-lbl:hover { color:var(--text); }
+  .tab-bar-line { width:100%; height:1px; background:var(--border); margin-bottom:16px; }
+  .tab-panel { display:none; width:100%; }
+  #tab-overview:checked ~ label[for="tab-overview"],
+  #tab-perf:checked ~ label[for="tab-perf"],
+  #tab-findings:checked ~ label[for="tab-findings"],
+  #tab-checks:checked ~ label[for="tab-checks"] { color:var(--text); border-bottom-color:var(--accent); font-weight:600; }
+  #tab-overview:checked ~ #panel-overview,
+  #tab-perf:checked ~ #panel-perf,
+  #tab-findings:checked ~ #panel-findings,
+  #tab-checks:checked ~ #panel-checks { display:block; }
+  .ov-grid { display:grid; grid-template-columns:1.15fr 0.85fr; gap:14px; align-items:start; }
+  .ov-list { margin:0; padding:0; list-style:none; }
+  .ov-list li { display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-bottom:1px solid var(--border); font-size:0.84rem; }
+  .ov-list li:last-child { border-bottom:none; padding-bottom:0; }
+  h2 { margin:24px 0 10px; font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:12px; }
   h2 span { color:var(--muted); font-size:0.75rem; text-transform:none; letter-spacing:0; font-weight:400; }
   .banner { margin:18px 0 0; padding:11px 16px; border-radius:10px; border:1px solid var(--border); background:var(--card); font-size:0.86rem; color:var(--muted); }
   .banner strong { color:var(--text); }
@@ -713,23 +734,88 @@ $html = @"
     <span class="pill $badgeClass">$(Esc $badgeText)</span>
   </header>
 
+  $(if ($ap) {
+      $ovFindings = if (@($ap.findings).Count -gt 0) {
+          (@($ap.findings) | Select-Object -First 6 | ForEach-Object {
+              $sk = switch ($_.severity) { 'high' { 'high' } 'medium' { 'medium' } default { 'low' } }
+              "<li><span class=`"sev-pill sev-pill-$sk`">$(Esc $_.severity.ToUpper())</span><span><strong>$(Esc $_.title)</strong><br><span class=`"muted`" style=`"font-size:0.78rem;`">$(Esc $_.evidence)</span></span></li>"
+          }) -join "`n"
+      } else { '<li class="muted">No issues flagged.</li>' }
+      $ovCpu = if ($hm) { "$($hm.idle_cpu.avg_cpu_pct)%" } else { 'N/A' }
+      $ovRam = if ($hm) { "$($hm.memory.commit_pct)%" } else { 'N/A' }
+      $ovBoot = if ($hm -and $hm.boot -and $null -ne $hm.boot.latest_boot_s) { "$($hm.boot.latest_boot_s)s" } else { 'N/A' }
+      $ovCrashes = if ($hm) { "$($hm.reliability.application_crashes)" } else { 'N/A' }
+      $ovBat = if ($hm -and $hm.battery -and $hm.battery.present) { "$($hm.battery.charge_pct)% ($($hm.battery.status))" } else { 'AC / Desktop' }
+      $ovDiskPct = [math]::Min(100, [math]::Max(0, 100 - [double]$ap.c_free_pct))
+      $ovRamBar = if ($hm) { [math]::Min(100, [math]::Max(0, [double]$hm.memory.commit_pct)) } else { 0 }
+      $ovCpuBar = if ($hm) { [math]::Min(100, [math]::Max(0, [double]$hm.idle_cpu.avg_cpu_pct)) } else { 0 }
+      @"
+  <div class="tabs">
+    <input class="tab-radio" type="radio" name="tab" id="tab-overview" checked>
+    <label class="tab-lbl" for="tab-overview">Overview</label>
+    <input class="tab-radio" type="radio" name="tab" id="tab-perf">
+    <label class="tab-lbl" for="tab-perf">Performance &amp; Graphs</label>
+    <input class="tab-radio" type="radio" name="tab" id="tab-findings">
+    <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
+    <input class="tab-radio" type="radio" name="tab" id="tab-checks">
+    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>
+    <div class="tab-bar-line"></div>
+
+    <div class="tab-panel" id="panel-overview">
+      <section class="kpis">
+$kpisHtml
+      </section>
+      $auditOnlyBanner
+      <div class="ov-grid">
+        <div class="card">
+          <div class="card-head"><h3>Key Findings</h3><span class="chip">$(@($ap.findings).Count) total</span></div>
+          <ul class="ov-list">$ovFindings</ul>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Quick Health</h3><span class="chip">Baseline</span></div>
+          <div class="bar-wrap"><div class="bar-head"><span>Disk C: Used</span><strong>$([math]::Round($ovDiskPct,1))% ($(Esc $ap.c_free_gb) GB free)</strong></div><div class="bar"><div class="bar-fill $(if($ap.c_free_pct -lt 15){'bar-warn'}else{'bar-ok'})" style="width:${ovDiskPct}%"></div></div></div>
+          <div class="bar-wrap"><div class="bar-head"><span>Memory Commit</span><strong>$ovRam</strong></div><div class="bar"><div class="bar-fill $(if($ovRamBar -ge 85){'bar-fail'}elseif($ovRamBar -ge 65){'bar-warn'}else{'bar-ok'})" style="width:${ovRamBar}%"></div></div></div>
+          <div class="bar-wrap"><div class="bar-head"><span>Idle CPU Avg</span><strong>$ovCpu</strong></div><div class="bar"><div class="bar-fill $(if($ovCpuBar -ge 30){'bar-fail'}elseif($ovCpuBar -ge 15){'bar-warn'}else{'bar-ok'})" style="width:${ovCpuBar}%"></div></div></div>
+          <div class="metrics-row" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+            <div class="mr"><span>Boot Time</span><strong>$ovBoot</strong></div>
+            <div class="mr"><span>App Crashes</span><strong>$ovCrashes</strong></div>
+            <div class="mr"><span>Battery</span><strong>$ovBat</strong></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-panel" id="panel-perf">
+$healthMetricsSection
+    </div>
+
+    <div class="tab-panel" id="panel-findings">
+$auditFindingsSection
+    </div>
+
+    <div class="tab-panel" id="panel-checks">
+      <h2>Posture Summary</h2>
+      <div class="grid-3">
+        <div class="card"><div class="card-head"><h3>Hardware Bottlenecks</h3><span class="chip">$(@($ap.bottlenecks).Count)</span></div><ul class="clean">$(if(@($ap.bottlenecks).Count -gt 0){(@($ap.bottlenecks)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None detected</li>'})</ul></div>
+        <div class="card"><div class="card-head"><h3>Warnings</h3><span class="chip">$(@($ap.warnings).Count)</span></div><ul class="clean">$(if(@($ap.warnings).Count -gt 0){(@($ap.warnings)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
+        <div class="card"><div class="card-head"><h3>Failed Checks</h3><span class="chip">$(@($ap.failed_checks).Count)</span></div><ul class="clean">$(if(@($ap.failed_checks).Count -gt 0){(@($ap.failed_checks)|ForEach-Object{"<li><strong>$(Esc $_.check)</strong> &mdash; $(Esc $_.error)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
+      </div>
+    </div>
+  </div>
+"@
+  } else {
+      @"
   <section class="kpis">
 $kpisHtml
   </section>
-
   $auditOnlyBanner
-
 $beforeAfterSection
-
-$auditFindingsSection
-
 $healthMetricsSection
-
 $highlightsSection
-
 $notesSection
-
 $stepsSection
+"@
+  })
 
   <footer>
     <span>windows-debloat</span>
