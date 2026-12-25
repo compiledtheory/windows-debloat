@@ -243,29 +243,31 @@ if ($hm) {
         $batBarCls = if ($chgNum -le 20) { 'bar-fill bar-fail' } elseif ($chgNum -le 45) { 'bar-fill bar-warn' } else { 'bar-fill bar-ok' }
         @"
       <div class="bar-wrap"><div class="bar-head"><span>Charge Level</span><strong>$(Esc $bat.charge_pct)%</strong></div><div class="bar"><div class="$batBarCls" style="width:${chgNum}%"></div></div></div>
-      <div class="kv-grid">
-        <div class="kv"><span>Status</span><strong>$(Esc $bat.status)</strong></div>
-        <div class="kv"><span>AC Power</span><strong>$(if($bat.on_ac_power){'Connected'}else{'Battery'})</strong></div>
-        <div class="kv"><span>Design Capacity</span><strong>$(Esc $designTxt)</strong></div>
-        <div class="kv"><span>Full Charge</span><strong>$(Esc $fullTxt)</strong></div>
-        <div class="kv"><span>Wear</span><strong>$(Esc $wearTxt)</strong></div>
-        <div class="kv"><span>Cycle Count</span><strong>$(Esc $cycTxt)</strong></div>
+      <div class="metrics-row metrics-6">
+        <div class="mr"><span>Status</span><strong>$(Esc $bat.status)</strong></div>
+        <div class="mr"><span>Power</span><strong>$(if($bat.on_ac_power){'AC'}else{'Battery'})</strong></div>
+        <div class="mr"><span>Design</span><strong>$(Esc $designTxt)</strong></div>
+        <div class="mr"><span>Full Charge</span><strong>$(Esc $fullTxt)</strong></div>
+        <div class="mr"><span>Wear</span><strong>$(Esc $wearTxt)</strong></div>
+        <div class="mr"><span>Cycles</span><strong>$(Esc $cycTxt)</strong></div>
       </div>
 "@
     } else { '<div class="empty">No battery detected (desktop or not reported by firmware).</div>' }
 
+    $snapDate = try { ([datetime]$hm.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { $hm.timestamp }
+
     $healthMetricsSection = @"
-  <h2>System Health Metrics <span>Read-only snapshot &bull; $(Esc $hm.timestamp)</span></h2>
-  <div class="grid-2">
+  <h2>System Health Metrics <span>Read-only snapshot &bull; $(Esc $snapDate)</span></h2>
+  <div class="stack">
     <div class="card">
       <div class="card-head"><h3>Memory Pressure</h3><span class="chip">$(Esc $mem.commit_pct)% commit</span></div>
       <div class="bar-wrap"><div class="bar-head"><span>Committed / Limit</span><strong>$(Esc $mem.committed_mb) / $(Esc $mem.commit_limit_mb) MB</strong></div><div class="bar"><div class="$commitBarCls" style="width:${commitPctNum}%"></div></div></div>
-      <div class="kv-grid">
-        <div class="kv"><span>Available RAM</span><strong>$(Esc $mem.available_mb) MB</strong></div>
-        <div class="kv"><span>Total RAM</span><strong>$(Esc $mem.total_ram_mb) MB</strong></div>
-        <div class="kv"><span>Pages / sec</span><strong>$(Esc $mem.pages_per_sec)</strong></div>
-        <div class="kv"><span>Compression</span><strong>$(Esc $mem.memory_compression_mb) MB</strong></div>
-        <div class="kv kv-span"><span>Pagefile</span><strong>$(Esc $pfText)</strong></div>
+      <div class="metrics-row">
+        <div class="mr"><span>Available RAM</span><strong>$(Esc $mem.available_mb) MB</strong></div>
+        <div class="mr"><span>Total RAM</span><strong>$(Esc $mem.total_ram_mb) MB</strong></div>
+        <div class="mr"><span>Pages / sec</span><strong>$(Esc $mem.pages_per_sec)</strong></div>
+        <div class="mr"><span>Compression</span><strong>$(Esc $mem.memory_compression_mb) MB</strong></div>
+        <div class="mr"><span>Pagefile</span><strong>$(Esc $pfText)</strong></div>
       </div>
       <details class="sub-details">
         <summary><span class="chev">&#9656;</span> Top Memory Processes</summary>
@@ -276,9 +278,11 @@ if ($hm) {
     <div class="card">
       <div class="card-head"><h3>Idle CPU Utilization</h3><span class="chip">$(Esc $cpu.window_seconds)s window</span></div>
       <div class="bar-wrap"><div class="bar-head"><span>Average Idle CPU</span><strong>$(Esc $cpu.avg_cpu_pct)%</strong></div><div class="bar"><div class="$cpuBarCls" style="width:${cpuAvgNum}%"></div></div></div>
-      <div class="kv-grid">
-        <div class="kv"><span>Peak CPU</span><strong>$(Esc $cpu.peak_cpu_pct)%</strong></div>
-        <div class="kv"><span>Samples</span><strong>$(Esc $cpu.sample_count)</strong></div>
+      <div class="metrics-row">
+        <div class="mr"><span>Average CPU</span><strong>$(Esc $cpu.avg_cpu_pct)%</strong></div>
+        <div class="mr"><span>Peak CPU</span><strong>$(Esc $cpu.peak_cpu_pct)%</strong></div>
+        <div class="mr"><span>Samples</span><strong>$(Esc $cpu.sample_count)</strong></div>
+        <div class="mr"><span>Window</span><strong>$(Esc $cpu.window_seconds)s</strong></div>
       </div>
       <details class="sub-details">
         <summary><span class="chev">&#9656;</span> Top Background Consumers</summary>
@@ -288,13 +292,13 @@ if ($hm) {
 
     <div class="card">
       <div class="card-head"><h3>Reliability</h3><span class="chip">Last $(Esc $rel.days_back) days</span></div>
-      <div class="stat-grid">
-        <div class="stat"><div class="sv $(if($rel.application_crashes -gt 0){'warn'})">$(Esc $rel.application_crashes)</div><div class="sk">App Crashes</div></div>
-        <div class="stat"><div class="sv">$(Esc $rel.application_hangs)</div><div class="sk">App Hangs</div></div>
-        <div class="stat"><div class="sv $(if($rel.windows_crashes -gt 0){'fail'})">$(Esc $rel.windows_crashes)</div><div class="sk">OS Crashes</div></div>
-        <div class="stat"><div class="sv $(if($rel.unexpected_shutdowns -gt 0){'warn'})">$(Esc $rel.unexpected_shutdowns)</div><div class="sk">Unexpected Off</div></div>
-        <div class="stat"><div class="sv $(if($rel.hardware_errors_whea -gt 0){'fail'})">$(Esc $rel.hardware_errors_whea)</div><div class="sk">WHEA Errors</div></div>
-        <div class="stat"><div class="sv $(if($rel.critical_sys_events -gt 0){'warn'})">$(Esc $rel.critical_sys_events)</div><div class="sk">Critical Sys</div></div>
+      <div class="metrics-row metrics-6">
+        <div class="mr"><span>App Crashes</span><strong class="$(if($rel.application_crashes -gt 0){'warn'})">$(Esc $rel.application_crashes)</strong></div>
+        <div class="mr"><span>App Hangs</span><strong>$(Esc $rel.application_hangs)</strong></div>
+        <div class="mr"><span>OS Crashes</span><strong class="$(if($rel.windows_crashes -gt 0){'fail'})">$(Esc $rel.windows_crashes)</strong></div>
+        <div class="mr"><span>Unexpected Off</span><strong class="$(if($rel.unexpected_shutdowns -gt 0){'warn'})">$(Esc $rel.unexpected_shutdowns)</strong></div>
+        <div class="mr"><span>WHEA Errors</span><strong class="$(if($rel.hardware_errors_whea -gt 0){'fail'})">$(Esc $rel.hardware_errors_whea)</strong></div>
+        <div class="mr"><span>Critical Sys</span><strong class="$(if($rel.critical_sys_events -gt 0){'warn'})">$(Esc $rel.critical_sys_events)</strong></div>
       </div>
       <div class="card-foot">Historical baseline context only &mdash; do not attribute to cleanup.</div>
     </div>
@@ -515,6 +519,13 @@ $html = @"
   .kpi .k { color:var(--muted); font-size:0.74rem; font-weight:500; }
   .kpi .v { font-size:1.45rem; font-weight:600; letter-spacing:-0.02em; margin:6px 0 2px; font-variant-numeric:tabular-nums; }
   .kpi .d { font-size:0.8rem; color:var(--muted); font-weight:400; }
+  .stack { display:flex; flex-direction:column; gap:14px; }
+  .metrics-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px 20px; padding-top:12px; border-top:1px solid var(--border); }
+  .metrics-6 { grid-template-columns:repeat(6,minmax(0,1fr)); }
+  .mr span { display:block; font-size:0.72rem; color:var(--muted); }
+  .mr strong { display:block; margin-top:2px; font-size:0.95rem; font-weight:600; font-variant-numeric:tabular-nums; word-break:break-word; }
+  .mr strong.warn { color:var(--warn); }
+  .mr strong.fail { color:var(--fail); }
   .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
   .grid-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; align-items:start; }
   .cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
@@ -596,7 +607,7 @@ $html = @"
   .dot-pend { background:var(--accent); }
   footer { margin-top:42px; padding-top:16px; border-top:1px solid var(--border); color:var(--muted); font-size:0.78rem; display:flex; justify-content:space-between; }
   @media (max-width: 820px) {
-    .kpis, .grid-2, .grid-3, .cols, .finding-meta { grid-template-columns:1fr; }
+    .kpis, .grid-2, .grid-3, .cols, .finding-meta, .metrics-6 { grid-template-columns:repeat(2,minmax(0,1fr)); }
     header { flex-direction:column; }
   }
 </style>
