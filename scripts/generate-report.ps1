@@ -351,7 +351,7 @@ if ($hm) {
     } else { '<tr><td colspan="6" class="muted">No application crashes recorded in this window.</td></tr>' }
 
     $healthMetricsSection = @"
-  <h2>System Health Metrics <span>$(Esc $snapDate)</span></h2>
+  <h2>System Health Metrics</h2>
   <div class="stack">
     <div class="card">
       <div class="card-head"><h3>Memory Pressure</h3><span class="chip">$(Esc $mem.commit_pct)% commit</span></div>
@@ -427,7 +427,7 @@ if ($ap) {
         [void]$grpSb.AppendLine('<div class="card"><div class="empty">No issues flagged.</div></div>')
     } else {
         foreach ($g in $groups) {
-            [void]$grpSb.AppendLine("  <h2>$(Esc $g.Name) <span>$(@($g.Group).Count)</span></h2>")
+            [void]$grpSb.AppendLine("  <h2>$(Esc $g.Name)</h2>")
             [void]$grpSb.AppendLine('  <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;"><table class="mini"><thead><tr><th>Severity</th><th>Finding</th><th>Type</th><th>Evidence</th><th>Recommendation</th></tr></thead><tbody>')
             foreach ($fi in $g.Group) {
                 $sc = switch ($fi.severity) { 'high' { 'fail' } 'medium' { 'warn' } default { 'muted' } }
@@ -467,7 +467,7 @@ $kpisHtml = if ($ap) {
     <div class="kpi">
       <div class="k">Health Score</div>
       <div class="v">$(Esc $ap.health_score) / 100</div>
-      <div class="d">Read-only baseline</div>
+      <div class="d"></div>
     </div>
     <div class="kpi">
       <div class="k">Free RAM</div>
@@ -779,7 +779,7 @@ $kpisHtml
       </section>
       <div class="ov-grid">
         <div>
-          <h2>Key Findings <span>$(@($ap.findings).Count) total</span></h2>
+          <h2>Key Findings</h2>
           <div class="card" style="padding:0;overflow:hidden;">
             <table class="mini">
               <thead><tr><th>Severity</th><th>Finding</th><th>Category</th></tr></thead>
@@ -788,7 +788,7 @@ $kpisHtml
           </div>
         </div>
         <div>
-          <h2>System Snapshot <span>Baseline</span></h2>
+          <h2>System Snapshot</h2>
           <div class="card" style="padding:0;overflow:hidden;">
             <table class="mini">
               <thead><tr><th>Metric</th><th class="num">Value</th></tr></thead>
@@ -828,7 +828,7 @@ $auditFindingsSection
         </table>
       </div>
 
-      <h2>Health Score Breakdown <span>$(Esc $ap.health_score) / 100 (starting from 100)</span></h2>
+      <h2>Health Score Breakdown</h2>
       <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
         <table class="mini">
           <thead><tr><th>Category</th><th>Reason</th><th>Severity</th><th>Type</th><th class="num">Points</th></tr></thead>
