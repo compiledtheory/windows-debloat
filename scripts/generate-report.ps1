@@ -212,70 +212,96 @@ if ($hm) {
     $rel = $hm.reliability
     $bat = $hm.battery
 
+    $commitPctNum = if ($null -ne $mem.commit_pct) { [math]::Min(100, [math]::Max(0, [double]$mem.commit_pct)) } else { 0 }
+    $commitBarCls = if ($commitPctNum -ge 85) { 'bar-fill bar-fail' } elseif ($commitPctNum -ge 65) { 'bar-fill bar-warn' } else { 'bar-fill bar-ok' }
+
+    $cpuAvgNum = if ($null -ne $cpu.avg_cpu_pct) { [math]::Min(100, [math]::Max(0, [double]$cpu.avg_cpu_pct)) } else { 0 }
+    $cpuBarCls = if ($cpuAvgNum -ge 30) { 'bar-fill bar-fail' } elseif ($cpuAvgNum -ge 15) { 'bar-fill bar-warn' } else { 'bar-fill bar-ok' }
+
     $pfText = if ($mem.pagefiles -and @($mem.pagefiles).Count -gt 0) {
-        (@($mem.pagefiles) | ForEach-Object { "$($_.name): $($_.current_mb) / $($_.allocated_mb) MB (peak $($_.peak_mb) MB)" }) -join '; '
-    } else { 'None reported' }
+        (@($mem.pagefiles) | ForEach-Object { "$($_.name): $($_.current_mb)/$($_.allocated_mb) MB (peak $($_.peak_mb))" }) -join ', '
+    } else { 'None' }
 
-    $topMemHtml = if ($mem.top_processes -and @($mem.top_processes).Count -gt 0) {
+    $topMemRows = if ($mem.top_processes -and @($mem.top_processes).Count -gt 0) {
         (@($mem.top_processes) | Select-Object -First 8 | ForEach-Object {
-            "<li><code>$(Esc $_.name)</code> (PID $(Esc $_.id)) &mdash; $(Esc $_.ram_mb) MB WS / $(Esc $_.private_mb) MB Private</li>"
+            "<tr><td><code>$(Esc $_.name)</code></td><td class=`"num muted`">$(Esc $_.id)</td><td class=`"num`">$(Esc $_.ram_mb) MB</td><td class=`"num muted`">$(Esc $_.private_mb) MB</td></tr>"
         }) -join "`n"
-    } else { '<li class="muted">No data</li>' }
+    } else { '<tr><td colspan="4" class="muted">No data</td></tr>' }
 
-    $topCpuHtml = if ($cpu.top_consumers -and @($cpu.top_consumers).Count -gt 0) {
+    $topCpuRows = if ($cpu.top_consumers -and @($cpu.top_consumers).Count -gt 0) {
         (@($cpu.top_consumers) | Select-Object -First 8 | ForEach-Object {
-            "<li><code>$(Esc $_.name)</code> (PID $(Esc $_.id)) &mdash; $(Esc $_.cpu_s)s ($(Esc $_.avg_pct)%)</li>"
+            "<tr><td><code>$(Esc $_.name)</code></td><td class=`"num muted`">$(Esc $_.id)</td><td class=`"num`">$(Esc $_.cpu_s)s</td><td class=`"num muted`">$(Esc $_.avg_pct)%</td></tr>"
         }) -join "`n"
-    } else { '<li class="muted">No processes &gt; 0.05s CPU during window</li>' }
+    } else { '<tr><td colspan="4" class="muted">No processes &gt; 0.05s CPU</td></tr>' }
 
-    $batHtml = if ($bat -and $bat.present) {
+    $batBody = if ($bat -and $bat.present) {
         $designTxt = if ($null -ne $bat.design_capacity_mwh) { "$($bat.design_capacity_mwh) mWh" } else { 'N/A' }
         $fullTxt   = if ($null -ne $bat.full_charge_mwh)     { "$($bat.full_charge_mwh) mWh" }     else { 'N/A' }
         $wearTxt   = if ($null -ne $bat.wear_pct)            { "$($bat.wear_pct)%" }                else { 'N/A' }
         $cycTxt    = if ($null -ne $bat.cycle_count)         { "$($bat.cycle_count)" }              else { 'N/A' }
-        "<ul><li><strong>Status:</strong> $(Esc $bat.status) &bull; Charge: $(Esc $bat.charge_pct)% &bull; On AC: $(Esc $bat.on_ac_power)</li><li><strong>Design / Full Capacity:</strong> $(Esc $designTxt) / $(Esc $fullTxt)</li><li><strong>Wear:</strong> $(Esc $wearTxt) &bull; <strong>Cycles:</strong> $(Esc $cycTxt)</li></ul>"
-    } else { '<p class="muted" style="margin:0;font-size:0.9rem;">No battery detected (desktop or not reported).</p>' }
+        $chgNum    = if ($null -ne $bat.charge_pct)          { [math]::Min(100, [math]::Max(0, [double]$bat.charge_pct)) } else { 0 }
+        $batBarCls = if ($chgNum -le 20) { 'bar-fill bar-fail' } elseif ($chgNum -le 45) { 'bar-fill bar-warn' } else { 'bar-fill bar-ok' }
+        @"
+      <div class="bar-wrap"><div class="bar-head"><span>Charge Level</span><strong>$(Esc $bat.charge_pct)%</strong></div><div class="bar"><div class="$batBarCls" style="width:${chgNum}%"></div></div></div>
+      <div class="kv-grid">
+        <div class="kv"><span>Status</span><strong>$(Esc $bat.status)</strong></div>
+        <div class="kv"><span>AC Power</span><strong>$(if($bat.on_ac_power){'Connected'}else{'Battery'})</strong></div>
+        <div class="kv"><span>Design Capacity</span><strong>$(Esc $designTxt)</strong></div>
+        <div class="kv"><span>Full Charge</span><strong>$(Esc $fullTxt)</strong></div>
+        <div class="kv"><span>Wear</span><strong>$(Esc $wearTxt)</strong></div>
+        <div class="kv"><span>Cycle Count</span><strong>$(Esc $cycTxt)</strong></div>
+      </div>
+"@
+    } else { '<div class="empty">No battery detected (desktop or not reported by firmware).</div>' }
 
     $healthMetricsSection = @"
-  <h2>Deep Health Metrics <span>Read-only snapshot &bull; $(Esc $hm.timestamp)</span></h2>
-  <div class="cols">
+  <h2>System Health Metrics <span>Read-only snapshot &bull; $(Esc $hm.timestamp)</span></h2>
+  <div class="grid-2">
     <div class="card">
-      <h3>Memory Pressure</h3>
-      <ul>
-        <li><strong>Available:</strong> $(Esc $mem.available_mb) / $(Esc $mem.total_ram_mb) MB</li>
-        <li><strong>Committed:</strong> $(Esc $mem.committed_mb) / $(Esc $mem.commit_limit_mb) MB ($(Esc $mem.commit_pct)%)</li>
-        <li><strong>Pages/sec:</strong> $(Esc $mem.pages_per_sec) &bull; <strong>Compression:</strong> $(Esc $mem.memory_compression_mb) MB</li>
-        <li><strong>Pagefile:</strong> $(Esc $pfText)</li>
-      </ul>
-      <details class="row" style="margin-top:8px;border:1px solid var(--border);border-radius:8px;">
-        <summary style="display:flex;padding:7px 10px;font-size:0.82rem;"><span class="chev">&#9656;</span> Top Memory Processes</summary>
-        <div class="detail" style="padding-left:20px;"><ul>$topMemHtml</ul></div>
+      <div class="card-head"><h3>Memory Pressure</h3><span class="chip">$(Esc $mem.commit_pct)% commit</span></div>
+      <div class="bar-wrap"><div class="bar-head"><span>Committed / Limit</span><strong>$(Esc $mem.committed_mb) / $(Esc $mem.commit_limit_mb) MB</strong></div><div class="bar"><div class="$commitBarCls" style="width:${commitPctNum}%"></div></div></div>
+      <div class="kv-grid">
+        <div class="kv"><span>Available RAM</span><strong>$(Esc $mem.available_mb) MB</strong></div>
+        <div class="kv"><span>Total RAM</span><strong>$(Esc $mem.total_ram_mb) MB</strong></div>
+        <div class="kv"><span>Pages / sec</span><strong>$(Esc $mem.pages_per_sec)</strong></div>
+        <div class="kv"><span>Compression</span><strong>$(Esc $mem.memory_compression_mb) MB</strong></div>
+        <div class="kv kv-span"><span>Pagefile</span><strong>$(Esc $pfText)</strong></div>
+      </div>
+      <details class="sub-details">
+        <summary><span class="chev">&#9656;</span> Top Memory Processes</summary>
+        <table class="mini"><thead><tr><th>Process</th><th class="num">PID</th><th class="num">Working Set</th><th class="num">Private</th></tr></thead><tbody>$topMemRows</tbody></table>
       </details>
     </div>
+
     <div class="card">
-      <h3>Idle CPU Utilization</h3>
-      <ul>
-        <li><strong>Window:</strong> $(Esc $cpu.window_seconds)s ($(Esc $cpu.sample_count) samples)</li>
-        <li><strong>Average CPU:</strong> $(Esc $cpu.avg_cpu_pct)%</li>
-        <li><strong>Peak CPU:</strong> $(Esc $cpu.peak_cpu_pct)%</li>
-      </ul>
-      <details class="row" style="margin-top:8px;border:1px solid var(--border);border-radius:8px;">
-        <summary style="display:flex;padding:7px 10px;font-size:0.82rem;"><span class="chev">&#9656;</span> Top Background Consumers</summary>
-        <div class="detail" style="padding-left:20px;"><ul>$topCpuHtml</ul></div>
+      <div class="card-head"><h3>Idle CPU Utilization</h3><span class="chip">$(Esc $cpu.window_seconds)s window</span></div>
+      <div class="bar-wrap"><div class="bar-head"><span>Average Idle CPU</span><strong>$(Esc $cpu.avg_cpu_pct)%</strong></div><div class="bar"><div class="$cpuBarCls" style="width:${cpuAvgNum}%"></div></div></div>
+      <div class="kv-grid">
+        <div class="kv"><span>Peak CPU</span><strong>$(Esc $cpu.peak_cpu_pct)%</strong></div>
+        <div class="kv"><span>Samples</span><strong>$(Esc $cpu.sample_count)</strong></div>
+      </div>
+      <details class="sub-details">
+        <summary><span class="chev">&#9656;</span> Top Background Consumers</summary>
+        <table class="mini"><thead><tr><th>Process</th><th class="num">PID</th><th class="num">CPU Time</th><th class="num">Avg %</th></tr></thead><tbody>$topCpuRows</tbody></table>
       </details>
     </div>
+
     <div class="card">
-      <h3>Reliability (Last $(Esc $rel.days_back) Days)</h3>
-      <ul>
-        <li><strong>Application crashes:</strong> $(Esc $rel.application_crashes) &bull; <strong>Hangs:</strong> $(Esc $rel.application_hangs)</li>
-        <li><strong>Windows crashes:</strong> $(Esc $rel.windows_crashes) &bull; <strong>Unexpected shutdowns:</strong> $(Esc $rel.unexpected_shutdowns)</li>
-        <li><strong>WHEA hardware errors:</strong> $(Esc $rel.hardware_errors_whea) &bull; <strong>Critical System:</strong> $(Esc $rel.critical_sys_events)</li>
-      </ul>
-      <div class="muted" style="margin-top:8px;font-size:0.78rem;">Historical baseline context only &mdash; do not attribute to cleanup.</div>
+      <div class="card-head"><h3>Reliability</h3><span class="chip">Last $(Esc $rel.days_back) days</span></div>
+      <div class="stat-grid">
+        <div class="stat"><div class="sv $(if($rel.application_crashes -gt 0){'warn'})">$(Esc $rel.application_crashes)</div><div class="sk">App Crashes</div></div>
+        <div class="stat"><div class="sv">$(Esc $rel.application_hangs)</div><div class="sk">App Hangs</div></div>
+        <div class="stat"><div class="sv $(if($rel.windows_crashes -gt 0){'fail'})">$(Esc $rel.windows_crashes)</div><div class="sk">OS Crashes</div></div>
+        <div class="stat"><div class="sv $(if($rel.unexpected_shutdowns -gt 0){'warn'})">$(Esc $rel.unexpected_shutdowns)</div><div class="sk">Unexpected Off</div></div>
+        <div class="stat"><div class="sv $(if($rel.hardware_errors_whea -gt 0){'fail'})">$(Esc $rel.hardware_errors_whea)</div><div class="sk">WHEA Errors</div></div>
+        <div class="stat"><div class="sv $(if($rel.critical_sys_events -gt 0){'warn'})">$(Esc $rel.critical_sys_events)</div><div class="sk">Critical Sys</div></div>
+      </div>
+      <div class="card-foot">Historical baseline context only &mdash; do not attribute to cleanup.</div>
     </div>
+
     <div class="card">
-      <h3>Battery Health</h3>
-      $batHtml
+      <div class="card-head"><h3>Battery Health</h3><span class="chip">$(if($bat -and $bat.present){Esc $bat.status}else{'N/A'})</span></div>
+      $batBody
     </div>
   </div>
 "@
@@ -287,7 +313,7 @@ $badgeClass = if ($isAuditOnly) { 'pill-ok' } elseif ($m.status -eq 'completed')
 $subLine    = if ($ap) { "Mode: <code>audit-only</code> &bull; OS: <code>$(Esc $ap.os_version)</code> &bull; Run <code>$(Esc $ap.run_id)</code> &bull; $(Esc $ap.timestamp)" } elseif ($m) { "Mode: <code>$(Esc $m.mode)</code> &bull; Target: <code>$(Esc $m.target)</code> &bull; Run <code>$(Esc $m.run_id)</code>" } else { "Mode: <code>audit-only</code> &bull; No system modifications performed" }
 
 $auditOnlyBanner = if ($isAuditOnly) {
-    '<div class="card" style="margin-bottom:18px;border-color:var(--ok);background:rgba(34,197,94,0.08);"><strong>Read-Only Audit:</strong> No remediation, backups, restore points, uninstalls, service/registry edits, cache deletions, driver installs, or filesystem repairs were performed.</div>'
+    '<div class="banner"><strong>Read-Only Audit:</strong> No remediation, backups, restore points, uninstalls, service or registry changes, cache deletions, driver installs, or filesystem repairs were performed.</div>'
 } else { '' }
 
 $auditFindingsSection = ''
@@ -295,21 +321,35 @@ if ($ap) {
     $groups = @($ap.findings) | Group-Object -Property category
     $grpSb = New-Object Text.StringBuilder
     if ($groups.Count -eq 0) {
-        [void]$grpSb.AppendLine('<div class="card"><p class="muted" style="margin:0;">No issues flagged.</p></div>')
+        [void]$grpSb.AppendLine('<div class="card"><div class="empty">No issues flagged during this read-only audit.</div></div>')
     } else {
         foreach ($g in $groups) {
-            [void]$grpSb.AppendLine("<div class=`"card`" style=`"margin-bottom:10px;`"><h3>$(Esc $g.Name)</h3><ul>")
+            [void]$grpSb.AppendLine("<div class=`"finding-group`"><div class=`"group-title`">$(Esc $g.Name) <span class=`"chip`">$(@($g.Group).Count)</span></div>")
             foreach ($fi in $g.Group) {
-                $sevCol = switch ($fi.severity) { 'high' { 'var(--fail)' } 'medium' { 'var(--warn)' } default { 'var(--accent)' } }
-                [void]$grpSb.AppendLine("<li><strong style=`"color:$sevCol;`">[$(Esc $fi.severity.ToUpper())]</strong> <strong>$(Esc $fi.title)</strong><br><span class=`"muted`" style=`"font-size:0.84em;`">Evidence: $(Esc $fi.evidence)<br>Recommendation (not executed): $(Esc $fi.recommendation)</span></li>")
+                $sevKey = switch ($fi.severity) { 'high' { 'high' } 'medium' { 'medium' } default { 'low' } }
+                [void]$grpSb.AppendLine(@"
+    <div class="finding sev-$sevKey">
+      <div class="finding-head">
+        <span class="sev-pill sev-pill-$sevKey">$(Esc $fi.severity.ToUpper())</span>
+        <span class="finding-title">$(Esc $fi.title)</span>
+      </div>
+      <div class="finding-meta">
+        <div><span class="meta-label">Evidence</span><p>$(Esc $fi.evidence)</p></div>
+        <div><span class="meta-label">Recommendation (not executed)</span><p>$(Esc $fi.recommendation)</p></div>
+      </div>
+    </div>
+"@)
             }
-            [void]$grpSb.AppendLine('</ul></div>')
+            [void]$grpSb.AppendLine('</div>')
         }
     }
 
-    $bnHtml = if (@($ap.bottlenecks).Count -gt 0) { (@($ap.bottlenecks) | ForEach-Object { "<li>$(Esc $_)</li>" }) -join "`n" } else { '<li class="muted">None detected</li>' }
-    $warnHtml = if (@($ap.warnings).Count -gt 0) { (@($ap.warnings) | ForEach-Object { "<li>$(Esc $_)</li>" }) -join "`n" } else { '<li class="muted">None</li>' }
-    $failHtml = if (@($ap.failed_checks).Count -gt 0) { (@($ap.failed_checks) | ForEach-Object { "<li><code>$(Esc $_.check)</code>: $(Esc $_.error)</li>" }) -join "`n" } else { '<li class="muted">None</li>' }
+    $bnCount = @($ap.bottlenecks).Count
+    $warnCount = @($ap.warnings).Count
+    $failCount = @($ap.failed_checks).Count
+    $bnHtml = if ($bnCount -gt 0) { (@($ap.bottlenecks) | ForEach-Object { "<li>$(Esc $_)</li>" }) -join "`n" } else { '<li class="muted">None detected</li>' }
+    $warnHtml = if ($warnCount -gt 0) { (@($ap.warnings) | ForEach-Object { "<li>$(Esc $_)</li>" }) -join "`n" } else { '<li class="muted">None</li>' }
+    $failHtml = if ($failCount -gt 0) { (@($ap.failed_checks) | ForEach-Object { "<li><code>$(Esc $_.check)</code> &mdash; $(Esc $_.error)</li>" }) -join "`n" } else { '<li class="muted">None</li>' }
 
     $apStepPills = New-Object Text.StringBuilder
     if ($ap.steps) {
@@ -320,13 +360,13 @@ if ($ap) {
     }
 
     $auditFindingsSection = @"
-  <h2>Findings by Category <span>Recommendations only &mdash; nothing executed</span></h2>
+  <h2>Findings <span>Recommendations only &mdash; nothing executed</span></h2>
 $($grpSb.ToString())
-  <h2>Bottlenecks, Warnings &amp; Failed Checks</h2>
-  <div class="cols">
-    <div class="card"><h3>Hardware Bottlenecks</h3><ul>$bnHtml</ul></div>
-    <div class="card"><h3>Security &amp; Maintenance Warnings</h3><ul>$warnHtml</ul></div>
-    <div class="card"><h3>Failed / Unavailable Checks</h3><ul>$failHtml</ul></div>
+  <h2>Posture Summary</h2>
+  <div class="grid-3">
+    <div class="card"><div class="card-head"><h3>Hardware Bottlenecks</h3><span class="chip">$bnCount</span></div><ul class="clean">$bnHtml</ul></div>
+    <div class="card"><div class="card-head"><h3>Warnings</h3><span class="chip">$warnCount</span></div><ul class="clean">$warnHtml</ul></div>
+    <div class="card"><div class="card-head"><h3>Failed Checks</h3><span class="chip">$failCount</span></div><ul class="clean">$failHtml</ul></div>
   </div>
   <h2>Diagnostic Checks</h2>
   <div class="steps">
@@ -448,55 +488,119 @@ $html = @"
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>$titleLabel</title>
 <style>
-  :root { --bg:#0f172a; --card:#1e293b; --card-alt:#162032; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --fail:#ef4444; }
+  :root {
+    --bg:#0b1120; --surface:#111a2e; --card:#152036; --card-alt:#0f182a; --border:#25334d;
+    --text:#e6edf7; --muted:#8fa2bd; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --fail:#ef4444;
+    --shadow:0 1px 2px rgba(0,0,0,0.28), 0 8px 24px rgba(0,0,0,0.2);
+  }
   @media (prefers-color-scheme: light) {
-    :root { --bg:#f8fafc; --card:#ffffff; --card-alt:#f1f5f9; --border:#e2e8f0; --text:#0f172a; --muted:#64748b; --accent:#0284c7; --ok:#16a34a; --warn:#d97706; --fail:#dc2626; }
+    :root {
+      --bg:#f4f7fb; --surface:#eef2f7; --card:#ffffff; --card-alt:#f8fafc; --border:#dfe6f0;
+      --text:#0f172a; --muted:#5c6d84; --accent:#0284c7; --ok:#16a34a; --warn:#d97706; --fail:#dc2626;
+      --shadow:0 1px 2px rgba(15,23,42,0.05), 0 8px 24px rgba(15,23,42,0.05);
+    }
   }
   * { box-sizing:border-box; }
-  body { margin:0; padding:40px 20px; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
-  .wrap { max-width:860px; margin:0 auto; }
-  header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:28px; }
-  h1 { margin:0; font-size:1.45rem; letter-spacing:-0.01em; }
-  .sub { color:var(--muted); font-size:0.85rem; margin-top:4px; }
-  h2 { margin:32px 0 12px; font-size:0.82rem; text-transform:uppercase; letter-spacing:0.08em; color:var(--accent); display:flex; justify-content:space-between; align-items:center; }
-  h2 span { color:var(--muted); font-size:0.74rem; text-transform:none; letter-spacing:0; font-weight:400; }
-  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; }
-  .kpi { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px 18px; }
-  .kpi .k { color:var(--muted); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.06em; }
-  .kpi .v { font-size:1.5rem; font-weight:700; margin:6px 0 2px; }
-  .kpi .d { font-size:0.85rem; color:var(--ok); font-weight:600; }
-  .tbl { background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:hidden; font-size:0.9rem; }
-  .tbl-head, .row summary { display:grid; grid-template-columns:1.5fr 1fr 1fr 1fr; gap:12px; padding:11px 16px; align-items:center; }
-  .tbl-head { color:var(--muted); font-size:0.74rem; text-transform:uppercase; letter-spacing:0.05em; font-weight:600; border-bottom:1px solid var(--border); }
+  body { margin:0; padding:36px 24px 56px; font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; -webkit-font-smoothing:antialiased; }
+  .wrap { max-width:1080px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding-bottom:22px; margin-bottom:24px; border-bottom:1px solid var(--border); }
+  h1 { margin:0; font-size:1.6rem; font-weight:700; letter-spacing:-0.02em; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-top:6px; display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }
+  h2 { margin:34px 0 14px; font-size:0.78rem; font-weight:700; text-transform:uppercase; letter-spacing:0.1em; color:var(--accent); display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  h2 span { color:var(--muted); font-size:0.76rem; text-transform:none; letter-spacing:0; font-weight:400; }
+  .banner { margin:20px 0 0; padding:12px 16px; border-radius:10px; border:1px solid var(--border); border-left:4px solid var(--ok); background:rgba(34,197,94,0.08); font-size:0.88rem; }
+  .kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+  .kpi { background:var(--card); border:1px solid var(--border); border-top:3px solid var(--accent); border-radius:12px; padding:18px 20px; box-shadow:var(--shadow); }
+  .kpi .k { color:var(--muted); font-size:0.72rem; font-weight:600; text-transform:uppercase; letter-spacing:0.08em; }
+  .kpi .v { font-size:1.55rem; font-weight:700; letter-spacing:-0.02em; margin:8px 0 4px; font-variant-numeric:tabular-nums; }
+  .kpi .d { font-size:0.82rem; color:var(--ok); font-weight:600; }
+  .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+  .grid-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+  .cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px 20px; box-shadow:var(--shadow); }
+  .card-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; }
+  .card h3 { margin:0; font-size:0.84rem; font-weight:700; color:var(--text); letter-spacing:0.01em; }
+  .chip { display:inline-block; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:600; background:rgba(148,163,184,0.14); color:var(--muted); white-space:nowrap; }
+  .bar-wrap { margin-bottom:14px; }
+  .bar-head { display:flex; justify-content:space-between; font-size:0.8rem; color:var(--muted); margin-bottom:6px; font-variant-numeric:tabular-nums; }
+  .bar-head strong { color:var(--text); }
+  .bar { height:8px; background:var(--surface); border-radius:999px; overflow:hidden; }
+  .bar-fill { height:100%; border-radius:999px; }
+  .bar-ok { background:var(--ok); }
+  .bar-warn { background:var(--warn); }
+  .bar-fail { background:var(--fail); }
+  .kv-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .kv { background:var(--card-alt); border:1px solid var(--border); border-radius:8px; padding:9px 12px; }
+  .kv-span { grid-column:1 / -1; }
+  .kv span { display:block; font-size:0.72rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em; }
+  .kv strong { display:block; margin-top:2px; font-size:0.88rem; font-variant-numeric:tabular-nums; word-break:break-word; }
+  .stat-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+  .stat { background:var(--card-alt); border:1px solid var(--border); border-radius:10px; padding:12px 10px; text-align:center; }
+  .stat .sv { font-size:1.35rem; font-weight:700; font-variant-numeric:tabular-nums; }
+  .stat .sv.warn { color:var(--warn); }
+  .stat .sv.fail { color:var(--fail); }
+  .stat .sk { font-size:0.72rem; color:var(--muted); margin-top:2px; }
+  .card-foot { margin-top:12px; font-size:0.76rem; color:var(--muted); }
+  .empty { color:var(--muted); font-size:0.88rem; padding:6px 0; }
+  .sub-details { margin-top:14px; border:1px solid var(--border); border-radius:10px; overflow:hidden; background:var(--card-alt); }
+  .sub-details summary { cursor:pointer; list-style:none; padding:9px 12px; font-size:0.8rem; font-weight:600; color:var(--muted); display:flex; align-items:center; gap:7px; }
+  .sub-details summary::-webkit-details-marker { display:none; }
+  .sub-details summary:hover { color:var(--text); }
+  .sub-details[open] .chev { transform:rotate(90deg); color:var(--accent); }
+  table.mini { width:100%; border-collapse:collapse; font-size:0.8rem; border-top:1px solid var(--border); }
+  table.mini th, table.mini td { padding:7px 12px; border-bottom:1px solid var(--border); text-align:left; }
+  table.mini tr:last-child td { border-bottom:none; }
+  table.mini th { color:var(--muted); font-size:0.7rem; text-transform:uppercase; letter-spacing:0.05em; font-weight:600; }
+  .finding-group { margin-bottom:18px; }
+  .group-title { font-size:0.84rem; font-weight:700; margin-bottom:8px; display:flex; align-items:center; gap:8px; }
+  .finding { background:var(--card); border:1px solid var(--border); border-left:4px solid var(--accent); border-radius:10px; padding:14px 16px; margin-bottom:10px; box-shadow:var(--shadow); }
+  .finding.sev-high { border-left-color:var(--fail); }
+  .finding.sev-medium { border-left-color:var(--warn); }
+  .finding.sev-low { border-left-color:var(--accent); }
+  .finding-head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  .finding-title { font-weight:600; font-size:0.94rem; }
+  .sev-pill { display:inline-block; padding:2px 8px; border-radius:6px; font-size:0.68rem; font-weight:700; letter-spacing:0.05em; }
+  .sev-pill-high { background:rgba(239,68,68,0.16); color:var(--fail); }
+  .sev-pill-medium { background:rgba(245,158,11,0.16); color:var(--warn); }
+  .sev-pill-low { background:rgba(56,189,248,0.16); color:var(--accent); }
+  .finding-meta { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; background:var(--card-alt); border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+  .finding-meta p { margin:3px 0 0; font-size:0.83rem; color:var(--text); }
+  .meta-label { display:block; font-size:0.69rem; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); }
+  ul.clean { margin:0; padding-left:18px; font-size:0.86rem; }
+  ul.clean li { margin:6px 0; }
+  .tbl { background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:hidden; font-size:0.9rem; box-shadow:var(--shadow); }
+  .tbl-head, .row summary { display:grid; grid-template-columns:1.5fr 1fr 1fr 1fr; gap:12px; padding:12px 18px; align-items:center; }
+  .tbl-head { color:var(--muted); font-size:0.72rem; text-transform:uppercase; letter-spacing:0.06em; font-weight:600; border-bottom:1px solid var(--border); background:var(--card-alt); }
   .row { border-bottom:1px solid var(--border); }
   .row:last-child { border-bottom:none; }
   .row summary { list-style:none; cursor:pointer; user-select:none; transition:background 0.15s; }
   .row summary::-webkit-details-marker { display:none; }
-  .row summary:hover { background:rgba(148,163,184,0.07); }
+  .row summary:hover { background:rgba(148,163,184,0.06); }
   .metric { display:flex; align-items:center; gap:8px; font-weight:500; }
   .chev { display:inline-block; color:var(--muted); font-size:0.75rem; transition:transform 0.16s ease; }
   .row[open] .chev { transform:rotate(90deg); color:var(--accent); }
-  .detail { padding:10px 16px 14px 34px; background:var(--card-alt); border-top:1px solid var(--border); color:var(--muted); font-size:0.85rem; }
+  .detail { padding:10px 18px 14px 36px; background:var(--card-alt); border-top:1px solid var(--border); color:var(--muted); font-size:0.85rem; }
   .num { text-align:right; font-variant-numeric:tabular-nums; }
   .ok { color:var(--ok); font-weight:600; }
   .muted { color:var(--muted); }
-  .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:0.75rem; font-weight:600; }
+  .pill { display:inline-block; padding:5px 12px; border-radius:999px; font-size:0.76rem; font-weight:700; white-space:nowrap; }
   .pill-ok { background:rgba(34,197,94,0.16); color:var(--ok); }
   .pill-warn { background:rgba(245,158,11,0.16); color:var(--warn); }
-  .cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
-  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px 18px; }
-  .card h3 { margin:0 0 10px; font-size:0.82rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em; }
   ul { margin:0; padding-left:18px; font-size:0.9rem; }
   li { margin:6px 0; }
-  code { background:rgba(148,163,184,0.14); padding:1px 6px; border-radius:4px; font-size:0.84em; }
+  code { background:rgba(148,163,184,0.14); padding:2px 6px; border-radius:5px; font-size:0.84em; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
   .steps { display:flex; flex-wrap:wrap; gap:8px; }
-  .step { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:6px 10px; font-size:0.82rem; display:flex; align-items:center; gap:6px; }
-  .dot { width:7px; height:7px; border-radius:50%; background:var(--ok); }
+  .step { background:var(--card); border:1px solid var(--border); border-radius:999px; padding:6px 12px; font-size:0.8rem; font-weight:500; display:flex; align-items:center; gap:7px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--ok); }
   .dot-skip { background:var(--muted); }
   .dot-warn { background:var(--warn); }
   .dot-fail { background:var(--fail); }
   .dot-pend { background:var(--accent); }
-  footer { margin-top:36px; color:var(--muted); font-size:0.78rem; display:flex; justify-content:space-between; }
+  footer { margin-top:42px; padding-top:16px; border-top:1px solid var(--border); color:var(--muted); font-size:0.78rem; display:flex; justify-content:space-between; }
+  @media (max-width: 820px) {
+    .kpis, .grid-2, .grid-3, .cols, .finding-meta { grid-template-columns:1fr; }
+    header { flex-direction:column; }
+  }
 </style>
 </head>
 <body>
