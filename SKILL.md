@@ -38,8 +38,9 @@ Before running any script, **always check and ask the user two things**:
 
 ### Run Manifest Schema (`runs/<target>_<run_id>.json`)
 
-Update the active manifest after every completed step (especially before a
-reboot, so the session can resume seamlessly afterward):
+Update the active manifest after every completed step (especially after plan
+approval and before a reboot, so a resumed session immediately knows what was
+approved and which steps remain):
 
 ```json
 {
@@ -49,10 +50,18 @@ reboot, so the session can resume seamlessly afterward):
   "status": "in_progress",
   "created_at": "2026-12-25T11:30:00+01:00",
   "updated_at": "2026-12-25T11:45:00+01:00",
+  "plan": {
+    "approved": false,
+    "plan_file": "runs/MY-LAPTOP_20261225_113000_plan.md",
+    "switches": ["-Tier1PUPs", "-Tier2OEM", "-Tier3UWPAndTelemetry", "-ThrottleDefenderAndHDD", "-ClearTemp"],
+    "targets": ["Restoro", "CCleaner 7", "Lenovo Vantage Service"],
+    "keep": ["Microsoft 365", "Google Chrome", "HP Printer Control"]
+  },
   "steps": {
     "openssh_setup": "skipped",
     "audit_system": "done",
-    "audit_extended": "pending",
+    "audit_extended": "done",
+    "create_plan": "pending",
     "backup_state": "pending",
     "backup_browsers": "pending",
     "diagnose_disk": "pending",
@@ -69,6 +78,11 @@ reboot, so the session can resume seamlessly afterward):
   "notes": []
 }
 ```
+
+**When resuming an existing run:** Read the manifest + `plan.plan_file`. If
+`plan.approved` is `true`, skip already-`done` steps and continue directly from
+the next `pending` step using the saved `plan.switches`, `plan.targets`, and
+`plan.keep` exclusions without re-running completed audits.
 
 ## Core Safety Rules
 
@@ -191,6 +205,24 @@ Run [audit-system.ps1](./scripts/audit-system.ps1) and
 - **OEM Bloat:** Lenovo Vantage / ImController / Solution Center / PhoneCompanion / SHAREit / CCSDK / UESDK / CyberLink / HP / Dell promo suites
 - **EOL / Heavy Startup:** Adobe Flash, Adobe AIR, legacy Skype, OneDrive auto-start, Edge AutoLaunch/Startup Boost
 - **Hidden UWP Hogs:** Phone Link (`Microsoft.YourPhone` / `PhoneExperienceHost`), Cortana, Bing/Xbox/3D/MixedReality/FeedbackHub/Maps/Copilot, `CompatTelRunner`
+
+### Step 2B: Create & Approve the Machine-Specific Cleanup Plan
+
+Immediately after the read-only audits (`audit_system` + `audit_extended`):
+1. Assign a **0–100 health score** and record `metrics.before` (`free_ram_mb`,
+   `c_free_gb`, `health_score`) in the run manifest.
+2. Write a clear, machine-specific cleanup plan to `plan.plan_file`
+   (`runs/<target>_<run_id>_plan.md`) and populate `plan.switches`,
+   `plan.targets`, and `plan.keep` in the JSON manifest:
+   - List every exact item to remove/disable grouped by Tier (1: PUPs/EOL, 2: OEM,
+     3: UWP/Telemetry/Feeds/Edge, Optional: Defender/HDD, OneDrive, `WSearch`,
+     VisualFX, Update Cache).
+   - List everything explicitly preserved (`plan.keep`).
+   - Mark any unchosen tiers as `skipped` in `steps`.
+3. Present the plan to the user for review. **Do not modify the target PC until
+   the user approves.** Once approved, set `plan.approved = true` and
+   `steps.create_plan = "done"` in the manifest, then follow the saved plan
+   through Steps 3–6.
 
 ---
 

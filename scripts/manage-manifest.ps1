@@ -29,7 +29,9 @@ param(
     [string]$StepStatus = 'done',
     [ValidateSet('in_progress','completed')]
     [string]$RunStatus,
-    [string]$Note
+    [string]$Note,
+    [switch]$ApprovePlan,
+    [string[]]$PlanSwitches
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -72,10 +74,18 @@ switch ($Action) {
             status     = 'in_progress'
             created_at = $now
             updated_at = $now
+            plan       = [ordered]@{
+                approved  = $false
+                plan_file = (Join-Path $RunsDir "${safeTarget}_${runId}_plan.md")
+                switches  = @()
+                targets   = @()
+                keep      = @()
+            }
             steps      = [ordered]@{
                 openssh_setup         = $sshState
                 audit_system          = 'pending'
                 audit_extended        = 'pending'
+                create_plan           = 'pending'
                 backup_state          = 'pending'
                 backup_browsers       = 'pending'
                 diagnose_disk         = 'pending'
@@ -116,6 +126,8 @@ switch ($Action) {
             }
         }
         if ($RunStatus) { $m.status = $RunStatus }
+        if ($ApprovePlan) { $m.plan.approved = $true }
+        if ($PlanSwitches) { $m.plan.switches = @($PlanSwitches) }
         if ($Note) { $m.notes = @($m.notes) + "[$((Get-Date).ToString('HH:mm:ss'))] $Note" }
         $m.updated_at = (Get-Date).ToString('o')
         $m | ConvertTo-Json -Depth 5 | Out-File -FilePath $ManifestPath -Encoding UTF8
