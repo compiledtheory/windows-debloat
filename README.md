@@ -12,7 +12,7 @@ A read-first agent skill and PowerShell toolkit for auditing, diagnosing 100% di
 .\scripts\run-audit-only.ps1 -AuditOnly -IncludeDiskSpace -IncludeDrivers -IncludeDiskDiag -CpuSampleSeconds 30 -DaysBack 30
 ```
 
-> **Preview:** Add a screenshot here (e.g., `docs/report-preview.png`) showing the **Overview**, **Performance & Graphs**, **Findings**, and **Checks & Posture** tabs.
+![Sample HTML report — System Health Metrics preview](docs/report-preview.png)
 
 ### Local Debloat (Elevated PowerShell)
 
