@@ -588,7 +588,7 @@ $html = @"
     }
   }
   * { box-sizing:border-box; }
-  body { margin:0; padding:24px 24px 36px; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:radial-gradient(900px 340px at 50% -120px, rgba(56,189,248,0.12), transparent 70%), var(--bg); color:var(--text); line-height:1.45; -webkit-font-smoothing:antialiased; }
+  body { margin:0; padding:24px 24px 36px; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); line-height:1.45; -webkit-font-smoothing:antialiased; }
   .wrap { max-width:1080px; margin:0 auto; }
   header { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:16px; }
   h1 { margin:0; font-size:1.35rem; font-weight:600; letter-spacing:-0.02em; }
@@ -850,16 +850,85 @@ $auditFindingsSection
   </div>
 "@
   } else {
+      $baTab = if ($m -and -not $isAuditOnly) {
+          '<input class="tab-radio" type="radio" name="tab" id="tab-perf"><label class="tab-lbl" for="tab-perf">Before / After</label>'
+      } else { '' }
+      $chTab = if ($m -and -not $isAuditOnly) {
+          '<input class="tab-radio" type="radio" name="tab" id="tab-findings"><label class="tab-lbl" for="tab-findings">Changes &amp; Kept</label>'
+      } else { '' }
+      $stTab = if ($m -and -not $isAuditOnly) {
+          '<input class="tab-radio" type="radio" name="tab" id="tab-checks"><label class="tab-lbl" for="tab-checks">Steps &amp; Notes</label>'
+      } else { '' }
+      $keptRows = if ($m -and @($m.plan.keep).Count -gt 0) {
+          (@($m.plan.keep) | Select-Object -First 8 | ForEach-Object { "<tr><td>$(Esc $_)</td></tr>" }) -join "`n"
+      } else { '<tr><td class="muted">None</td></tr>' }
+      $cleanRows = if ($m -and @($m.plan.targets).Count -gt 0) {
+          (@($m.plan.targets) | Select-Object -First 8 | ForEach-Object { "<tr><td>$(Esc $_)</td></tr>" }) -join "`n"
+      } else { '<tr><td class="muted">None</td></tr>' }
+      $allCleanRows = if ($m -and @($m.plan.targets).Count -gt 0) {
+          (@($m.plan.targets) | ForEach-Object { "<tr><td>$(Esc $_)</td></tr>" }) -join "`n"
+      } else { '<tr><td class="muted">None</td></tr>' }
+      $allKeptRows = if ($m -and @($m.plan.keep).Count -gt 0) {
+          (@($m.plan.keep) | ForEach-Object { "<tr><td>$(Esc $_)</td></tr>" }) -join "`n"
+      } else { '<tr><td class="muted">None</td></tr>' }
       @"
-  <section class="kpis">
+  <div class="tabs">
+    <input class="tab-radio" type="radio" name="tab" id="tab-overview" checked>
+    <label class="tab-lbl" for="tab-overview">Overview</label>
+    $baTab
+    $chTab
+    $stTab
+    <div class="tab-bar-line"></div>
+
+    <div class="tab-panel" id="panel-overview">
+      <section class="kpis">
 $kpisHtml
-  </section>
-  $auditOnlyBanner
+      </section>
+      <div class="ov-grid">
+        <div>
+          <h2>Cleaned</h2>
+          <div class="card" style="padding:0;overflow:hidden;">
+            <table class="mini">
+              <thead><tr><th>Target</th></tr></thead>
+              <tbody>$cleanRows</tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <h2>Kept</h2>
+          <div class="card" style="padding:0;overflow:hidden;">
+            <table class="mini">
+              <thead><tr><th>Preserved</th></tr></thead>
+              <tbody>$keptRows</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-panel" id="panel-perf">
 $beforeAfterSection
 $healthMetricsSection
-$highlightsSection
+    </div>
+
+    <div class="tab-panel" id="panel-findings">
+      <div class="ov-grid">
+        <div>
+          <h2>Removed &amp; Cleaned</h2>
+          <div class="card" style="padding:0;overflow:hidden;"><table class="mini"><thead><tr><th>Target</th></tr></thead><tbody>$allCleanRows</tbody></table></div>
+        </div>
+        <div>
+          <h2>Kept</h2>
+          <div class="card" style="padding:0;overflow:hidden;"><table class="mini"><thead><tr><th>Preserved</th></tr></thead><tbody>$allKeptRows</tbody></table></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-panel" id="panel-checks">
 $notesSection
 $stepsSection
+    </div>
+  </div>
 "@
   })
 
