@@ -1,4 +1,4 @@
-#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Universal, built-in Windows Update driver updater (works locally and over SSH).
@@ -13,6 +13,9 @@
     - Never auto-reboots; reports RebootRequired at the end.
     - Firmware/BIOS updates are excluded by default (-IncludeFirmware to opt in)
       and automatically skipped on laptops running on battery power.
+    - Snapshots existing driver versions before installation and writes a clear
+      Before -> After JSON report (previous OEM .inf packages remain in
+      DriverStore for rollback via Device Manager / pnputil).
     - Supports -DryRun, -IncludePattern, and -ExcludePattern.
 .EXAMPLE
     .\update-drivers.ps1 -DryRun -IncludeFirmware
@@ -26,6 +29,7 @@ param(
     [switch]$OfflineOnly,
     [string]$IncludePattern = '',
     [string]$ExcludePattern = '',
+    [string]$ReportRoot = ([Environment]::GetFolderPath('Desktop')),
     [int]$TimeoutSeconds = 600
 )
 
@@ -51,6 +55,18 @@ Write-Output ("=== POWER CHECK: BatteryPresent={0} | OnACPower={1} ===" -f ($bat
 $wuSvc = Get-Service -Name wuauserv
 if ($wuSvc -and $wuSvc.Status -ne 'Running') {
     Start-Service -Name wuauserv
+}
+
+# 2B. Snapshot existing driver versions (preserved for before/after report & rollback reference)
+function Get-DriverSnapshot {
+    Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DeviceName -and $_.DriverVersion } |
+        Select-Object DeviceID, DeviceClass, DeviceName, DriverProviderName, DriverVersion, InfName,
+            @{N='DriverDate';E={ if ($_.DriverDate) { $_.DriverDate.ToString('yyyy-MM-dd') } else { 'unknown' } }}
+}
+$driversBefore = @()
+if (-not $DryRun) {
+    $driversBefore = @(Get-DriverSnapshot)
+    Write-Output ("=== DRIVER SNAPSHOT: Captured {0} installed driver(s) before update ===" -f $driversBefore.Count)
 }
 
 # 3. Build worker script to run as local SYSTEM (works identically locally and over SSH)
@@ -206,4 +222,48 @@ if (-not (Test-Path -LiteralPath $doneFile)) {
 # 6. Cleanup scheduled task & temp folder
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
 Remove-Item -LiteralPath $workDir -Recurse -Force
+
+# 7. Before -> After Driver Update Report (when not DryRun)
+if (-not $DryRun -and $driversBefore.Count -gt 0) {
+    $driversAfter = @(Get-DriverSnapshot)
+    $beforeMap = @{}
+    foreach ($d in $driversBefore) { if ($d.DeviceID) { $beforeMap[$d.DeviceID] = $d } }
+    $changes = @()
+    foreach ($d in $driversAfter) {
+        if ($d.DeviceID -and $beforeMap.ContainsKey($d.DeviceID)) {
+            $prev = $beforeMap[$d.DeviceID]
+            if ($prev.DriverVersion -ne $d.DriverVersion -or $prev.InfName -ne $d.InfName) {
+                $changes += [PSCustomObject]@{
+                    DeviceName    = $d.DeviceName
+                    Class         = $d.DeviceClass
+                    Provider      = $d.DriverProviderName
+                    BeforeVersion = $prev.DriverVersion
+                    BeforeDate    = $prev.DriverDate
+                    BeforeInf     = $prev.InfName
+                    AfterVersion  = $d.DriverVersion
+                    AfterDate     = $d.DriverDate
+                    AfterInf      = $d.InfName
+                }
+            }
+        }
+    }
+    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+    $reportPath = Join-Path $ReportRoot "DriverUpdateReport_$stamp.json"
+    [PSCustomObject]@{
+        Timestamp       = (Get-Date).ToString('o')
+        Computer        = $env:COMPUTERNAME
+        DriversChanged  = $changes
+        BeforeSnapshot  = $driversBefore
+    } | ConvertTo-Json -Depth 4 | Out-File -FilePath $reportPath -Encoding UTF8
+
+    Write-Output "`n=== DRIVER UPDATE REPORT ==="
+    if ($changes.Count -gt 0) {
+        $changes | Select-Object DeviceName, BeforeVersion, AfterVersion, BeforeInf, AfterInf | Format-Table -AutoSize
+        Write-Output "Note: Previous OEM .inf packages remain in DriverStore (rollback via Device Manager -> Roll Back Driver)."
+    } else {
+        Write-Output "No active driver versions changed (reboot may be required for staged drivers to activate)."
+    }
+    Write-Output "[OK] Full driver snapshot & report saved: $reportPath"
+}
+
 Write-Output "=== DRIVER_UPDATE_DONE ==="

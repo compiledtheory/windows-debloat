@@ -53,19 +53,31 @@ Before running any script, **always check and ask the user three things**:
 
 Update the active manifest after every completed step (especially after plan
 approval and before a reboot, so a resumed session immediately knows what was
-approved and which steps remain):
+approved and which steps remain). [manage-manifest.ps1](./scripts/manage-manifest.ps1)
+enforces **atomic writes** (temp file + atomic replace), **per-step states &
+attempt metadata** (`pending`, `in_progress`, `done`, `failed`, `skipped`,
+`interrupted`), **interrupted-operation detection** on `-Action resume`,
+**approved-plan SHA-256 integrity validation** (`plan.plan_sha256`), and
+**machine-identity protection** (`machine_id.hostname` + `machine_id.bios_uuid`
+so a run cannot accidentally be resumed against the wrong PC):
 
 ```json
 {
   "run_id": "20261225_113000",
   "mode": "local",
   "target": "MY-LAPTOP",
+  "machine_id": {
+    "hostname": "MY-LAPTOP",
+    "bios_uuid": "00000000-0000-0000-0000-000000000000",
+    "user_sid": "S-1-5-21-..."
+  },
   "status": "in_progress",
   "created_at": "2026-12-25T11:30:00+01:00",
   "updated_at": "2026-12-25T11:45:00+01:00",
   "plan": {
     "approved": false,
     "plan_file": "runs/MY-LAPTOP_20261225_113000_plan.md",
+    "plan_sha256": null,
     "switches": ["-Tier1PUPs", "-Tier2OEM", "-Tier3UWPAndTelemetry", "-ThrottleDefenderAndHDD", "-ClearTemp"],
     "targets": ["Restoro", "CCleaner 7", "Lenovo Vantage Service"],
     "keep": ["Microsoft 365", "Google Chrome", "HPPrinterControl"]
@@ -86,6 +98,7 @@ approved and which steps remain):
     "throttle_defender_hdd": "pending",
     "verify_health": "pending"
   },
+  "step_details": {},
   "metrics": {
     "before": { "free_ram_mb": null, "c_free_gb": null, "health_score": null },
     "after":  { "free_ram_mb": null, "c_free_gb": null, "health_score": null }
@@ -94,10 +107,11 @@ approved and which steps remain):
 }
 ```
 
-**When resuming an existing run:** Read the manifest + `plan.plan_file`. If
-`plan.approved` is `true`, skip already-`done` steps and continue directly from
-the next `pending` step using the saved `plan.switches`, `plan.targets`, and
-`plan.keep` exclusions without re-running completed audits.
+**When resuming an existing run:** Run `manage-manifest.ps1 -Action resume` (passing
+`-Hostname` / `-MachineUuid` in Remote Mode). This verifies that the target PC
+matches `machine_id`, checks `plan.plan_sha256` to confirm the approved plan has
+not been modified, flags any stale `in_progress` steps as `interrupted` for
+idempotent re-verification, and skips already-`done` steps.
 
 ## Core Safety Rules
 
@@ -215,7 +229,7 @@ Run [audit-system.ps1](./scripts/audit-system.ps1) and
 9. **Extended checks (`audit-extended.ps1`):** Browser extensions (all profiles across Chrome/Edge/Brave/Vivaldi/Opera/Firefox), WinINET proxy / `hosts` / DNS hygiene, targeted disk-space breakdown (`Windows.old`, `SoftwareDistribution\Download`, `hiberfil.sys`, `pagefile.sys`), active Power Plan & Visual FX settings, and RAM/SSD hardware upgrade readiness (`Win32_PhysicalMemory`, empty slots, DDR type/speed, bus type)
 10. **Optional 100% Disk Diagnostic (`diagnose-disk.ps1`):** If 100% disk/CPU usage is reported, run [diagnose-disk.ps1](./scripts/diagnose-disk.ps1) right here (still 100% read-only, locale-independent WMI counters) to inspect live per-process Disk Read/Write KB/s & IOPS, key disk-heavy services (`SysMain`, `WSearch`, `wuauserv`, `TrustedInstaller`, `DoSvc`, `DiagTrack`, `WinDefend`, `ClickToRunSvc`, `BITS`), Pagefile pressure, Defender scan/signature age, SMART reliability counters, and System Event Log `disk`/`storahci`/`atapi`/`Ntfs` errors. *(Can also be re-run after cleanup if disk stays pegged.)*
 11. **Optional Targeted Disk-Space Analysis (`audit-disk-space.ps1`):** If the user opted in during Pre-Flight (or if `C:` free space is tight), run [audit-disk-space.ps1](./scripts/audit-disk-space.ps1) (100% read-only, targeted directories only—never a blind recursive `C:\` scan) to surface the largest folders and safe space-reclamation candidates (`Steam\steamapps\downloading` stalled updates, old Roblox `Versions\version-*` & `rbx-storage`, NVIDIA `DXCache`, browser disk caches only, legacy game version folders, unused `Edge Beta`, `hiberfil.sys`, Recycle Bin, and large files > 500 MB). Include any user-approved space-reclamation items in the Step 2B cleanup plan and **never** delete game installs, mods, or personal files without explicit confirmation.
-12. **Optional Driver Health & Age Analysis (`audit-drivers.ps1`):** If the user opted in during Pre-Flight, run [audit-drivers.ps1](./scripts/audit-drivers.ps1) (100% read-only) to flag errored/corrupted PnP devices (`ConfigManagerErrorCode != 0`), unsigned drivers, outdated key hardware drivers (> 3 years old), cached pending Windows Update drivers, and recent driver/display/BSOD System Event Log errors. **Never** auto-uninstall hardware drivers during cleanup—only install official Microsoft Update drivers via [update-drivers.ps1](./scripts/update-drivers.ps1) after user approval (uses a local `SYSTEM` scheduled task so it works identically locally and over SSH, registers Microsoft Update `7971f918-a847-4430-9279-4a52d1efe18d`, and checks `root\wmi` `BatteryStatus.PowerOnline` before allowing `-IncludeFirmware`). Note that Windows 10 2004+/11 restricts certain Manual/Optional-only drivers to *Settings → Windows Update → View optional updates → Driver updates*.
+12. **Optional Driver Health & Age Analysis (`audit-drivers.ps1`):** If the user opted in during Pre-Flight, run [audit-drivers.ps1](./scripts/audit-drivers.ps1) (100% read-only) to flag errored/corrupted PnP devices (`ConfigManagerErrorCode != 0`), unsigned drivers, outdated key hardware drivers (> 3 years old), cached pending Windows Update drivers, and recent driver/display/BSOD System Event Log errors. **Never** auto-uninstall hardware drivers during cleanup—remember that Windows Update drivers aren't always newer or better than OEM-customized drivers (audio/DTS/Dolby, hybrid graphics, touchpad). Only install official Microsoft Update drivers via [update-drivers.ps1](./scripts/update-drivers.ps1) after user approval (always preview with `-DryRun` and filter via `-IncludePattern`/`-ExcludePattern`; captures a pre-update driver snapshot, saves a Before → After `DriverUpdateReport_*.json` while keeping prior OEM `.inf` packages in DriverStore for rollback, runs via a local `SYSTEM` scheduled task so it works over SSH, and checks `root\wmi` `BatteryStatus.PowerOnline` before allowing `-IncludeFirmware`). Note that Windows 10 2004+/11 restricts certain Manual/Optional-only drivers to *Settings → Windows Update → View optional updates → Driver updates*.
 
 **Flag for review:**
 - **PUPs / Scareware / Adware:** Restoro, CCleaner, Avast/AVG leftovers, McAfee WebAdvisor, Pokki/SweetLabs, Amazon 1Button, Candy Crush
@@ -231,9 +245,12 @@ Immediately after the read-only audits (`audit_system` + `audit_extended`):
 2. Write a clear, machine-specific cleanup plan to `plan.plan_file`
    (`runs/<target>_<run_id>_plan.md`) and populate `plan.switches`,
    `plan.targets`, and `plan.keep` in the JSON manifest:
-   - List every exact item to remove/disable grouped by Tier (1: PUPs/EOL, 2: OEM,
-     3: UWP/Telemetry/Feeds/Edge, Optional: Defender/HDD, OneDrive, `WSearch`,
-     VisualFX, Update Cache).
+   - Clearly separate **Universally Beneficial** actions (PUPs/scareware,
+     telemetry/DiagTrack, Delivery Optimization P2P, temp cleanup) from
+     **Workload / Hardware-Dependent (Opt-In)** recommendations (`SysMain` only
+     on rotational HDDs, `WSearch` only on struggling HDDs, `OneDrive` auto-start
+     only if unused, `Defender` 15% idle-only throttling vs. restoring defaults).
+   - List every exact item to remove/disable grouped by Tier.
    - List everything explicitly preserved (`plan.keep`).
    - Mark any unchosen tiers as `skipped` in `steps`.
 3. Present the plan to the user for review. **Do not modify the target PC until
@@ -275,9 +292,11 @@ desired, then with the user-approved switches (pass `-Exclude` for any items in
 - `-Tier1PUPs` — Stops/disables PUP services, removes PUP/Avast/Piriform/Flash scheduled tasks & `Run` entries, and runs silent uninstallers with timeout guards.
 - `-Tier2OEM` — Stops/disables Lenovo/OEM bloat services, removes `\Lenovo*` tasks, and uninstalls legacy OEM packages.
 - `-Tier3UWPAndTelemetry` — Disables News & Interests/Feeds, Game Bar/DVR, Edge Startup Boost/Background Mode, Start Menu Bing search, `ContentDeliveryManager` silent app re-installs (without touching Windows Spotlight / lock screen backgrounds or `BackgroundAccessApplications\GlobalUserDisabled`), Compatibility Telemetry (`CompatTelRunner`) & CEIP/Feedback/Maps/WER tasks, unused MS services (`MapsBroker`, `PhoneSvc`, `lfsvc`, `WerSvc`, `RetailDemo`, `Fax`, `Xbox*`), and removes unused UWP bloat (Phone Link, Cortana, Bing, Xbox, 3D, etc.).
-- `-ThrottleDefenderAndHDD` — Keeps Defender Real-Time Protection **ON**, caps background scan CPU to 15%, enables idle-only scanning, disables catch-up scans, disables `SysMain` (Superfetch), `DiagTrack`, and Delivery Optimization P2P (`DODownloadMode = 0`).
-- `-DisableOneDriveStartup` — Disables OneDrive auto-start & tasks without deleting user files.
-- `-DisableWSearch` — Stops and disables Windows Search Indexer (`WSearch`) for mechanical HDDs (optional).
+- `-ThrottleDefenderAndHDD` — Keeps Defender Real-Time Protection **ON**, caps background scan CPU to 15%, enables idle-only scanning, disables catch-up scans (verifies read-back in case Group Policy/Tamper Protection blocks changes; original preferences are saved in `backup-state.ps1`), disables `DiagTrack` and Delivery Optimization P2P (`DODownloadMode = 0`), and disables `SysMain` **only when a rotational HDD is detected** (preserves `SysMain` on SSDs).
+- `-RestoreDefenderDefaults` — Restores Defender scan preferences back to defaults (50% CPU cap, idle-only OFF, catch-up scans ON) if throttling was only intended during maintenance.
+- `-DisableSysMain` — Explicitly disables `SysMain` (Superfetch) on SSDs when desired *(workload-dependent opt-in)*.
+- `-DisableOneDriveStartup` — Disables OneDrive auto-start & tasks without deleting user files *(workload-dependent opt-in)*.
+- `-DisableWSearch` — Stops and disables Windows Search Indexer (`WSearch`) for struggling mechanical HDDs *(workload-dependent opt-in)*.
 - `-OptimizeVisualFX` — Disables heavy Windows UI animations while preserving smooth fonts (`FontSmoothing = 2`).
 - `-CleanUpdateCache` — Stops `wuauserv`/`BITS`, clears stale `C:\Windows\SoftwareDistribution\Download` cache, and restarts `wuauserv`.
 - `-ClearTemp` — Clears stale files in `%TEMP%` (skips locked files).

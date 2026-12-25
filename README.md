@@ -10,9 +10,9 @@ Built for constrained hardware (dual-core CPUs, 4 GB RAM, 5400 RPM mechanical HD
 - **Optional targeted disk-space analysis:** Scans the largest user/program directories, `Steam\steamapps\downloading`, old Roblox/game caches, NVIDIA `DXCache`, browser caches, `hiberfil.sys`, Recycle Bin, Shadow Storage, and user files > 500 MB (without a blind recursive `C:\` scan) to identify safe ways to reclaim disk space.
 - **Optional driver health & age audit:** Read-only check for errored/corrupted PnP devices (`ConfigManagerErrorCode != 0`), unsigned drivers, outdated key hardware drivers (> 3 years old), cached pending Windows Update drivers, and recent driver/display/BSOD System Event Log errors.
 - **100% disk diagnostics:** Uses locale-independent WMI performance classes (works on non-English Windows) to identify live per-process disk I/O, pagefile pressure, Defender scan/signature state, and SMART/Event Log disk errors.
-- **Pre-cleanup snapshots:** Saves a Windows System Restore Point (when enabled), exports original service startup types and `Run` keys to JSON, and backs up browser bookmarks/preferences (plus ready-to-import UTF-8 `bookmarks_import.html` exports for Chromium browsers).
-- **Tiered, opt-in cleanup:** Removes common PUPs/scareware, OEM bloat (e.g. Lenovo Vantage/Companion, CyberLink, HP Smart), unused Microsoft Store apps (Phone Link, Cortana, Bing, Xbox, etc.), and telemetry tasks; throttles Defender background scans (15% CPU, idle-only) without disabling real-time protection; optionally disables `SysMain`, `DiagTrack`, `WSearch`, OneDrive auto-start, and UI animations.
-- **Resumable runs:** Stores per-machine progress and the approved cleanup plan in git-ignored `runs/*.json` manifests so sessions can resume cleanly after reboots.
+- **Pre-cleanup snapshots:** Saves a Windows System Restore Point (when enabled), exports original service startup types, `Run` keys, `MachineUuid`, and Windows Defender scan preferences to JSON, and backs up browser bookmarks/preferences (plus ready-to-import UTF-8 `bookmarks_import.html` exports for Chromium browsers).
+- **Tiered, opt-in cleanup:** Distinguishes universally beneficial cleanups (PUPs/scareware, telemetry/`DiagTrack`, Delivery Optimization P2P, temp caches) from workload/hardware-dependent opt-ins (`SysMain` auto-disabled only on rotational HDDs or via `-DisableSysMain`; `WSearch`; OneDrive auto-start; UI animations). Throttles Defender background scans (15% CPU, idle-only) with read-back verification and a `-RestoreDefenderDefaults` switch while keeping real-time protection ON.
+- **Resumable, tamper-checked runs:** Stores per-machine progress and the approved cleanup plan in git-ignored `runs/*.json` manifests using atomic writes, per-step success/failure/interrupted tracking, SHA-256 plan integrity verification, and hostname + BIOS UUID guards to prevent resuming against the wrong PC.
 
 ## Safety Boundaries (What It Preserves)
 
@@ -33,12 +33,12 @@ Built for constrained hardware (dual-core CPUs, 4 GB RAM, 5400 RPM mechanical HD
 | `scripts/audit-extended.ps1` | Read-only browser extension, proxy/`hosts`/DNS, disk-space, power/visual FX, and RAM/SSD upgrade check |
 | `scripts/audit-disk-space.ps1` | Optional read-only targeted scan of largest directories, game/browser/GPU caches, `hiberfil.sys`, and user files > 500 MB |
 | `scripts/audit-drivers.ps1` | Optional read-only check for errored/corrupted, unsigned, or outdated (> 3 yr) drivers and driver/BSOD event errors |
-| `scripts/update-drivers.ps1` | Universal Windows/Microsoft Update driver updater (runs via a short-lived local `SYSTEM` scheduled task so it works over SSH; AC-power guarded `-IncludeFirmware`, `-DryRun`, `-IncludePattern`/`-ExcludePattern`) |
+| `scripts/update-drivers.ps1` | Universal Windows/Microsoft Update driver updater (runs via a short-lived local `SYSTEM` scheduled task so it works over SSH; AC-power guarded `-IncludeFirmware`, pre/post driver snapshot & Before → After JSON report, `-DryRun`, `-IncludePattern`/`-ExcludePattern`) |
 | `scripts/diagnose-disk.ps1` | Read-only live disk I/O, pagefile, Defender, and SMART/Event Log diagnostic |
-| `scripts/backup-state.ps1` | Creates a System Restore Point and exports services + `Run` keys to JSON |
+| `scripts/backup-state.ps1` | Creates a System Restore Point and exports services, `Run` keys, `MachineUuid`, and Defender preferences to JSON |
 | `scripts/backup-browsers.ps1` | Auto-detects Chromium/Gecko browsers, backs up profiles (skipping caches), and exports `bookmarks_import.html` |
-| `scripts/cleanup-bloat.ps1` | Parameterized cleanup (`-Tier1PUPs`, `-Tier2OEM`, `-Tier3UWPAndTelemetry`, `-ThrottleDefenderAndHDD`, `-DisableOneDriveStartup`, `-DisableWSearch`, `-OptimizeVisualFX`, `-CleanUpdateCache`, `-ClearTemp`, `-Exclude`, `-DryRun`) |
-| `scripts/manage-manifest.ps1` | Creates, lists, inspects, and updates resumable run manifests under `runs/` |
+| `scripts/cleanup-bloat.ps1` | Parameterized cleanup (`-Tier1PUPs`, `-Tier2OEM`, `-Tier3UWPAndTelemetry`, `-ThrottleDefenderAndHDD`, `-RestoreDefenderDefaults`, `-DisableSysMain`, `-DisableOneDriveStartup`, `-DisableWSearch`, `-OptimizeVisualFX`, `-CleanUpdateCache`, `-ClearTemp`, `-Exclude`, `-DryRun`) |
+| `scripts/manage-manifest.ps1` | Atomic run manifest manager (`list`, `new`, `show`, `update`, `verify`, `resume`) with per-step states, interrupted-step detection, SHA-256 plan integrity checks, and hostname + BIOS UUID machine guards |
 | `scripts/run-remote-ps1.sh` | Runs any `.ps1` over an SSH ControlMaster socket (uses `-EncodedCommand` when small, or uploads/executes/deletes via `%USERPROFILE%`) |
 
 ## Usage

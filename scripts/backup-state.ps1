@@ -32,12 +32,25 @@ $runKeys = @{}
     }
 }
 
+$defenderPrefs = $null
+try {
+    $mp = Get-MpPreference -ErrorAction Stop
+    $defenderPrefs = [PSCustomObject]@{
+        ScanAvgCPULoadFactor    = $mp.ScanAvgCPULoadFactor
+        ScanOnlyIfIdleEnabled   = $mp.ScanOnlyIfIdleEnabled
+        DisableCatchupQuickScan = $mp.DisableCatchupQuickScan
+        DisableCatchupFullScan  = $mp.DisableCatchupFullScan
+    }
+} catch {}
+
 $snapshot = [PSCustomObject]@{
-    Timestamp = (Get-Date).ToString('o')
-    Computer  = $env:COMPUTERNAME
-    User      = $env:USERNAME
-    Services  = $services
-    RunKeys   = $runKeys
+    Timestamp           = (Get-Date).ToString('o')
+    Computer            = $env:COMPUTERNAME
+    MachineUuid         = (Get-CimInstance Win32_ComputerSystemProduct).UUID
+    User                = $env:USERNAME
+    DefenderPreferences = $defenderPrefs
+    Services            = $services
+    RunKeys             = $runKeys
 }
 
 $snapshot | ConvertTo-Json -Depth 4 | Out-File -FilePath $outFile -Encoding UTF8

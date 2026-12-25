@@ -13,8 +13,11 @@ Write-Output "=== SYSTEM INFO ==="
 $os  = Get-CimInstance Win32_OperatingSystem
 $cs  = Get-CimInstance Win32_ComputerSystem
 $cpu = Get-CimInstance Win32_Processor
+$csp = Get-CimInstance Win32_ComputerSystemProduct
+$sid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 Write-Output ("Host: {0} | User: {1} | OS: {2} ({3}) | Admin: {4}" -f $env:COMPUTERNAME, $env:USERNAME, $os.Caption, $os.Version, $isAdmin)
+Write-Output ("MachineUUID: {0} | UserSID: {1}" -f $csp.UUID, $sid)
 Write-Output ("CPU: {0} | TotalRAM_GB: {1} | FreeRAM_MB: {2}" -f $cpu.Name, [math]::Round($cs.TotalPhysicalMemory/1GB, 2), [math]::Round($os.FreePhysicalMemory/1KB, 0))
 
 Write-Output "`n=== 1A. TOP 15 PROCESSES BY CPU ==="

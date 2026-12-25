@@ -18,6 +18,8 @@ param(
     [switch]$Tier2OEM,
     [switch]$Tier3UWPAndTelemetry,
     [switch]$ThrottleDefenderAndHDD,
+    [switch]$RestoreDefenderDefaults,
+    [switch]$DisableSysMain,
     [switch]$DisableOneDriveStartup,
     [switch]$DisableWSearch,
     [switch]$OptimizeVisualFX,
@@ -235,15 +237,45 @@ if ($Tier3UWPAndTelemetry) {
 }
 
 # ==============================================================================
-# DEFENDER THROTTLING & MECHANICAL HDD TWEAKS
+# DEFENDER THROTTLING & TELEMETRY (HDD-aware; SysMain opt-in on SSDs)
 # ==============================================================================
 if ($ThrottleDefenderAndHDD) {
-    Write-Output "`n=== DEFENDER THROTTLING & HDD TWEAKS ==="
+    Write-Output "`n=== DEFENDER THROTTLING & TELEMETRY ==="
     Invoke-Step "Throttle Defender background scans (15% CPU, idle-only, no catch-up scans)" {
+        $before = Get-MpPreference
         Set-MpPreference -ScanAvgCPULoadFactor 15 -ScanOnlyIfIdleEnabled $true -DisableCatchupQuickScan $true -DisableCatchupFullScan $true
+        $after = Get-MpPreference
+        Write-Output ("Defender ScanAvgCPULoadFactor: {0} -> {1} | ScanOnlyIfIdle: {2} -> {3}" -f `
+            $before.ScanAvgCPULoadFactor, $after.ScanAvgCPULoadFactor, `
+            $before.ScanOnlyIfIdleEnabled, $after.ScanOnlyIfIdleEnabled)
+        if ($after.ScanAvgCPULoadFactor -ne 15 -or -not $after.ScanOnlyIfIdleEnabled) {
+            Write-Output "[WARN] One or more Defender preferences did not apply (may be managed by Group Policy or Tamper Protection)."
+        }
     }
-    @('SysMain','DiagTrack') | ForEach-Object { Stop-AndDisableService $_ }
+    Stop-AndDisableService 'DiagTrack'
     Set-RegDWord 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' 'DODownloadMode' 0
+
+    # SysMain is workload/hardware-dependent: only auto-disable when a rotational HDD is detected
+    $hasHdd = [bool](Get-PhysicalDisk | Where-Object { $_.MediaType -eq 'HDD' })
+    if ($hasHdd) {
+        Stop-AndDisableService 'SysMain'
+    } else {
+        Write-Output "[KEEP] SysMain preserved (SSD detected; pass -DisableSysMain to override)"
+    }
+}
+
+if ($DisableSysMain) {
+    Write-Output "`n=== DISABLING SYSMAIN (WORKLOAD-DEPENDENT OPT-IN) ==="
+    Stop-AndDisableService 'SysMain'
+}
+
+if ($RestoreDefenderDefaults) {
+    Write-Output "`n=== RESTORING DEFENDER SCAN DEFAULTS ==="
+    Invoke-Step "Restore Defender scan defaults (50% CPU, idle-only OFF, catch-up scans ON)" {
+        Set-MpPreference -ScanAvgCPULoadFactor 50 -ScanOnlyIfIdleEnabled $false -DisableCatchupQuickScan $false -DisableCatchupFullScan $false
+        $after = Get-MpPreference
+        Write-Output ("Defender restored: ScanAvgCPULoadFactor={0} | ScanOnlyIfIdle={1}" -f $after.ScanAvgCPULoadFactor, $after.ScanOnlyIfIdleEnabled)
+    }
 }
 
 if ($DisableOneDriveStartup) {
