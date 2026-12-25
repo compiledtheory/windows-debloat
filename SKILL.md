@@ -11,8 +11,64 @@ description: >-
 # Windows PC Audit & Debloat Skill
 
 A safe, read-first workflow for diagnosing and debloating Windows 10/11 machines
-over plain SSH (or locally in an elevated PowerShell session), specifically
+**either directly on the current PC (Local Mode) or over plain SSH (Remote Mode)**,
 hardened for low-spec hardware (slow CPUs, 4 GB RAM, 5400 RPM mechanical HDDs).
+
+## Pre-Flight: Mode Selection & Run Manifest (Always Ask First)
+
+Before running any script, **always check and ask the user two things**:
+
+1. **Check for existing runs in `./runs/`** (git-ignored):
+   - If one or more manifests (`runs/<target>_<run_id>.json`) exist, show their
+     target, mode, status, and completed/pending steps, and ask whether to
+     **continue an existing run** or **start a new run**.
+   - If starting a new run, create a manifest via
+     [manage-manifest.ps1](./scripts/manage-manifest.ps1) (or write the JSON
+     manifest directly into `./runs/` when running from Linux/macOS):
+     ```powershell
+     .\scripts\manage-manifest.ps1 -Action new -Mode local -Target $env:COMPUTERNAME
+     ```
+2. **Ask which execution mode to use** (unless the user already specified it):
+   - **Local Mode (Current PC):** Runs the PowerShell scripts directly in an
+     elevated PowerShell session on the current Windows machine. **Skip Step 0
+     and Step 1** (mark `openssh_setup` as `skipped` in the manifest).
+   - **Remote Mode (SSH):** Connects to another Windows PC over plain SSH using
+     a ControlMaster socket (`/tmp/ssh-win-audit.sock`) and
+     [run-remote-ps1.sh](./scripts/run-remote-ps1.sh).
+
+### Run Manifest Schema (`runs/<target>_<run_id>.json`)
+
+Update the active manifest after every completed step (especially before a
+reboot, so the session can resume seamlessly afterward):
+
+```json
+{
+  "run_id": "20261225_113000",
+  "mode": "local",
+  "target": "MY-LAPTOP",
+  "status": "in_progress",
+  "created_at": "2026-12-25T11:30:00+01:00",
+  "updated_at": "2026-12-25T11:45:00+01:00",
+  "steps": {
+    "openssh_setup": "skipped",
+    "audit_system": "done",
+    "audit_extended": "pending",
+    "backup_state": "pending",
+    "backup_browsers": "pending",
+    "diagnose_disk": "pending",
+    "cleanup_tier1_pups": "pending",
+    "cleanup_tier2_oem": "pending",
+    "cleanup_tier3_uwp": "pending",
+    "throttle_defender_hdd": "pending",
+    "verify_health": "pending"
+  },
+  "metrics": {
+    "before": { "free_ram_mb": null, "c_free_gb": null, "health_score": null },
+    "after":  { "free_ram_mb": null, "c_free_gb": null, "health_score": null }
+  },
+  "notes": []
+}
+```
 
 ## Core Safety Rules
 
@@ -37,7 +93,7 @@ hardened for low-spec hardware (slow CPUs, 4 GB RAM, 5400 RPM mechanical HDDs).
 
 ---
 
-## Step 0: First-Time Target PC Setup (Install OpenSSH Server)
+## Step 0: First-Time Remote PC Setup (Remote Mode Only — Skip in Local Mode)
 
 If the target Windows PC does not have OpenSSH Server installed yet, run one of
 the options below in an **elevated PowerShell** window on the target PC.
@@ -101,7 +157,7 @@ net user "<username>" "<temp-password>"
 
 ---
 
-## Step 1: Connect Over Plain SSH (If Remote)
+## Step 1: Connect Over Plain SSH (Remote Mode Only — Skip in Local Mode)
 
 If password auth is required, have the user open a reusable SSH ControlMaster
 socket in their local terminal (so credentials are never pasted in chat):
@@ -193,13 +249,14 @@ desired, then with the user-approved switches:
 ## Step 6: Verify & Close Out
 
 1. Re-run a quick check of free RAM, free `C:` space, top 10 processes, and remaining flagged services/tasks to verify before/after gains.
-2. Note any uninstallers that hit timeout (e.g. interactive Edge/Copilot installers) for 1-click removal in *Settings → Apps*.
-3. Recommend a **reboot** so pending service deletions and Explorer/Feeds/Edge policies take full effect.
-4. Close the local SSH control socket when done:
+2. Record the final `metrics.after` values (`free_ram_mb`, `c_free_gb`, `health_score`), mark `verify_health = "done"`, and set `status = "completed"` in the active run manifest under `./runs/`.
+3. Note any uninstallers that hit timeout (e.g. interactive Edge/Copilot installers) for 1-click removal in *Settings → Apps*.
+4. Recommend a **reboot** so pending service deletions and Explorer/Feeds/Edge policies take full effect.
+5. *(Remote Mode only)* Close the local SSH control socket when done:
    ```bash
    ssh -O exit -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
    ```
-5. **Optional — Target PC SSH teardown** (run as Administrator on the target PC
+6. *(Remote Mode only — optional)* Target PC SSH teardown (run as Administrator on the target PC
    if SSH was only enabled for temporary maintenance):
    ```powershell
    # Clear temporary password back to blank (only if the account originally had no password)

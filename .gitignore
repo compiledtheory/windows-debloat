@@ -1,0 +1,3 @@
+# Local run manifests contain machine-specific hostnames, IPs, and metrics
+runs/
+*.bak
