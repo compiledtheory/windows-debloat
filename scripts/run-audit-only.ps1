@@ -341,8 +341,8 @@ try {
     [IO.File]::Move($mTmp, $manifestPath)
     Write-Output "AUDIT_MANIFEST: $manifestPath"
 
-    # Build audit payload JSON for generate-report.ps1 (temporary, cleaned up after HTML generation)
-    $payloadPath = Join-Path ([IO.Path]::GetTempPath()) "windebloat_payload_${runId}.json"
+    # Save audit payload JSON alongside manifest so HTML reports can be regenerated instantly
+    $payloadPath = Join-Path $RunsDir "${safeTarget}_${runId}_payload.json"
     $payload = [ordered]@{
         hostname          = $env:COMPUTERNAME
         os_version        = $osCaption
@@ -375,7 +375,7 @@ try {
     if ($OutPath) { $genArgs['OutPath'] = $OutPath }
     $genOut = & (Join-Path $PSScriptRoot 'generate-report.ps1') @genArgs
     Write-Output $genOut
-    Remove-Item -LiteralPath $payloadPath -Force -ErrorAction SilentlyContinue
+    Write-Output "AUDIT_PAYLOAD: $payloadPath"
 
     Write-Output ("=== AUDIT_ONLY_DONE | Score={0}/100 | Findings={1} | FailedChecks={2} | No changes made ===" -f $score, $findings.Count, $failedChecks.Count)
 } finally {
