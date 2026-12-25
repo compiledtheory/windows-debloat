@@ -14,7 +14,25 @@ A safe, read-first workflow for diagnosing and debloating Windows 10/11 machines
 **either directly on the current PC (Local Mode) or over plain SSH (Remote Mode)**,
 hardened for low-spec hardware (slow CPUs, 4 GB RAM, 5400 RPM mechanical HDDs).
 
-## Pre-Flight: Mode Selection, Optional Checks & Run Manifest (Always Ask First)
+## Pre-Flight: Skill Update Check, Mode Selection, Optional Checks & Run Manifest
+
+### 0. Pre-Run Skill Update Check (Non-Blocking, Approval-Required)
+
+Before starting a debloat workflow, check whether the skill's local directory is a Git repository:
+
+```bash
+git -C "<skill-dir>" fetch --quiet origin
+git -C "<skill-dir>" rev-list --count HEAD..origin/main
+git -C "<skill-dir>" rev-list --count origin/main..HEAD
+git -C "<skill-dir>" status --porcelain
+```
+
+- **Never automatically pull** and **never discard local changes**.
+- If the directory is not a Git repository, `origin` is unreachable, or `git fetch` fails, **skip the check and continue** — never treat a failed fetch as evidence that the skill is up to date.
+- If behind `origin/main` (and no uncommitted edits / local divergence conflict), report the number of incoming commits and **ask the user** whether to run `git -C "<skill-dir>" pull --ff-only origin main`.
+- If there are uncommitted changes or local commits ahead of `origin/main`, warn the user and do not pull automatically.
+
+### 1. Mode Selection, Optional Checks & Run Manifest (Always Ask First)
 
 Before running any script, **always check and ask the user three things**:
 
@@ -108,10 +126,14 @@ so a run cannot accidentally be resumed against the wrong PC):
 ```
 
 **When resuming an existing run:** Run `manage-manifest.ps1 -Action resume` (passing
-`-Hostname` / `-MachineUuid` in Remote Mode). This verifies that the target PC
-matches `machine_id`, checks `plan.plan_sha256` to confirm the approved plan has
-not drifted from its stored hash, flags any stale `in_progress` steps as
-`interrupted` for idempotent re-verification, and skips already-`done` steps.
+`-Hostname` / `-MachineUuid` in Remote Mode). All `-ManifestPath` and `-RunsDir`
+arguments are resolved through PowerShell's provider-aware
+`GetUnresolvedProviderPathFromPSPath()` before any .NET file I/O (supporting
+relative paths, absolute paths, spaces, and invocation from any working directory).
+This verifies that the target PC matches `machine_id`, checks `plan.plan_sha256`
+to confirm the approved plan has not drifted from its stored hash, flags any
+stale `in_progress` steps as `interrupted` for idempotent re-verification, and
+skips already-`done` steps.
 *(Note: SHA-256 verification detects accidental or partial edits relative to the
 stored hash; it does not protect against an attacker who can modify both the
 plan file and the manifest JSON.)*
@@ -325,8 +347,35 @@ Before modifying any services, browser policies, startup entries, or running cle
 ## Step 4: Tiered Cleanup (After User Approval)
 
 Run [cleanup-bloat.ps1](./scripts/cleanup-bloat.ps1) with `-DryRun` first if
-desired, then with the user-approved switches (pass `-Exclude` for any items in
-`plan.keep` that would otherwise be removed, e.g. `-Exclude 'HPPrinterControl','OneNote'`):
+desired, then with the user-approved switches (pass `-Exclude` or `-ExcludeFile`
+for any items in `plan.keep` that would otherwise be removed):
+
+```powershell
+# Native array, comma-separated string (safe under -File), or file input
+.\scripts\cleanup-bloat.ps1 -Tier2OEM -Exclude HPPrinterControl,OneNote -DryRun
+.\scripts\cleanup-bloat.ps1 -Tier2OEM -Exclude @('HPPrinterControl','OneNote') -DryRun
+.\scripts\cleanup-bloat.ps1 -Tier2OEM -ExcludeFile .\keep.txt -DryRun
+```
+
+**Exclusion integrity gate:**
+- `cleanup-bloat.ps1` normalizes `-Exclude` / `-ExcludeFile` centrally (splits
+  commas, trims whitespace, strips balanced quotes, removes empty/duplicate
+  entries, rejects unbalanced quotes, control characters, or wildcard-only
+  tokens with exit code `2`).
+- Matching avoids accidental substring hits: exact case-insensitive match for
+  services and Win32 apps; exact full name, stripped package family base, or
+  exact dot-delimited segment for UWP packages.
+- Before cleanup, the script snapshots every **currently existing** excluded
+  item across UWP/Appx packages, Windows services, and Uninstall registry keys.
+  After cleanup, it independently re-queries those three categories.
+- If any previously existing excluded item is missing (or an excluded service
+  was unexpectedly disabled), it prints `[ERROR] [EXCLUSION-VIOLATION]`,
+  attempts only safe supported restoration (`Add-AppxPackage -Register` for UWP,
+  `Set-Service` for services), re-verifies, and exits non-zero (`1`, or `3` if
+  verification itself fails) if unresolved.
+- **Manifest rule:** Never mark a cleanup step `done` unless
+  `cleanup-bloat.ps1` exited `0` and exclusion verification passed. Record
+  `failed` or `interrupted` otherwise.
 
 - `-Tier1PUPs` — Stops/disables PUP services, removes PUP/Avast/Piriform/Flash scheduled tasks & `Run` entries, and runs silent uninstallers with timeout guards.
 - `-Tier2OEM` — Stops/disables Lenovo/OEM bloat services, removes `\Lenovo*` tasks, and uninstalls legacy OEM packages.
@@ -342,11 +391,63 @@ desired, then with the user-approved switches (pass `-Exclude` for any items in
 
 ---
 
+## Optional Separate Workflow: Browser Migration & Cleanup
+
+This workflow is **strictly opt-in** and never runs as part of standard cleanup
+tiers. Only offer it during pre-flight when relevant or when the user explicitly
+asks to migrate browsers, using [migrate-browser.ps1](./scripts/migrate-browser.ps1).
+
+1. **Inspect & compare (read-only):**
+   ```powershell
+   .\scripts\migrate-browser.ps1 -Action Info
+   ```
+   Compares **Brave** (`Brave.Brave`, Chromium, built-in ad blocking, auto-updates,
+   optional feature policies), **LibreWolf** (`LibreWolf.LibreWolf`, Firefox-based,
+   privacy defaults, uBlock Origin included, clears cookies on exit, updates via
+   `winget`), and **Firefox** (`Mozilla.Firefox`, Gecko, auto-updates, persistent
+   logins) without presenting any option as universally best.
+2. **Install chosen browser via `winget`:**
+   ```powershell
+   .\scripts\migrate-browser.ps1 -Action Install -TargetBrowser Brave -ApplyBravePolicies
+   ```
+   Installs silently with `--accept-package-agreements --accept-source-agreements`
+   and verifies the executable exists before proceeding. `-ApplyBravePolicies`
+   writes machine-level Brave policies under
+   `HKLM:\SOFTWARE\Policies\BraveSoftware\Brave` (`BraveRewardsDisabled=1`,
+   `BraveWalletDisabled=1`, `BraveVPNDisabled=1`, `BraveAIChatEnabled=0`,
+   `BraveNewsDisabled=1`, `BackgroundModeEnabled=0`), reads them back, and notes
+   to confirm recognition in `brave://policy`.
+3. **Guided data migration (no credential decryption):**
+   ```powershell
+   .\scripts\migrate-browser.ps1 -Action Migrate -OldBrowser Chrome -NewBrowser Brave
+   ```
+   Runs `backup-browsers.ps1` (without `-IncludeCredentials`) to export
+   `bookmarks_import.html`, then prints manual steps to export passwords as CSV
+   via the old browser's native UI, import passwords and bookmarks into the new
+   browser, verify them, and **immediately delete the plaintext CSV**.
+   - Never decrypts password databases, never copies encrypted `Login Data`
+     between browsers, and never deletes the old browser before user confirmation.
+4. **Remove old browser (separate explicit confirmation required):**
+   ```powershell
+   .\scripts\migrate-browser.ps1 -Action RemoveOld -OldBrowser Chrome -ConfirmMigrationComplete -DryRun
+   ```
+   Requires `-ConfirmMigrationComplete`. Stops browser processes, runs the native
+   uninstaller with bounded `WaitForExit` timeout (handles Chrome exit code `19`),
+   removes browser-specific `Run` keys and scheduled tasks (including Opera GX
+   Browser Assistant/update tasks), optionally removes verified leftover install
+   directories with `-RemoveLeftovers` (never touches user profile data), and
+   independently verifies removal from Uninstall keys.
+
+---
+
 ## Step 5: Verify & Close Out
 
 1. Re-run a quick check of free RAM, free `C:` space, top 10 processes, and remaining flagged services/tasks to verify before/after gains.
-2. Record the final `metrics.after` values (`free_ram_mb`, `c_free_gb`, `health_score`), mark `verify_health = "done"`, and set `status = "completed"` in the active run manifest under `./runs/`.
-3. **Generate the HTML summary report:** Run [generate-report.ps1](./scripts/generate-report.ps1) against the completed manifest (or render the same standalone HTML report directly on Linux/macOS) to save `runs/<target>_<run_id>_report.html` showing Before/After KPI cards (Health Score, Free RAM, Free `C:` space), per-step execution states, approved targets & preserved items, and follow-up notes.
+2. Record the final `metrics.after` values (`free_ram_mb`, `c_free_gb`, `health_score`), mark `verify_health = "done"` (only if all required verifications passed), and set `status = "completed"` in the active run manifest under `./runs/`.
+3. **Generate the HTML summary report:** Run [generate-report.ps1](./scripts/generate-report.ps1) against the completed manifest (or render the same standalone HTML report directly on Linux/macOS). When `-OutPath` is omitted, it saves to a collision-safe path under:
+   - **Windows:** `[Environment]::GetFolderPath('MyDocuments')\windows-debloat-reports\<manifest_basename>_report.html`
+   - **Linux / macOS:** `~/Documents/windows-debloat-reports/<manifest_basename>_report.html`
+   Explicit `-OutPath` overrides are preserved. Fails clearly if the report cannot be written.
 4. Note any uninstallers that hit timeout (e.g. interactive Edge/Copilot/McAfee installers) for 1-click removal in *Settings → Apps*.
 5. Recommend a **reboot** so pending service deletions and Explorer/Feeds/Edge policies take full effect.
 6. **Delete temporary sensitive backups:** Once the user confirms browsers, bookmarks, and Windows are healthy after reboot, delete `Desktop\BrowserBackup_*` (especially if `-IncludeCredentials` was used) and optionally keep or delete `Desktop\SystemStateBackup_*.json` per user preference.

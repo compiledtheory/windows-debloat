@@ -19,13 +19,58 @@ param(
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = 'Stop'
+
+function Resolve-FsPath([string]$Path) {
+    if (-not $Path) { return $Path }
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+}
+
+$ManifestPath = Resolve-FsPath $ManifestPath
 if (-not (Test-Path -LiteralPath $ManifestPath)) {
     throw "Manifest not found: $ManifestPath"
 }
 
-$m = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$m = [IO.File]::ReadAllText($ManifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+
+function Get-UniqueReportPath([string]$Directory, [string]$BaseName) {
+    $candidate = Join-Path $Directory "${BaseName}_report.html"
+    if (-not (Test-Path -LiteralPath $candidate)) { return $candidate }
+    $idx = 2
+    while ($true) {
+        $next = Join-Path $Directory "${BaseName}_report_${idx}.html"
+        if (-not (Test-Path -LiteralPath $next)) { return $next }
+        $idx++
+    }
+}
+
 if (-not $OutPath) {
-    $OutPath = [IO.Path]::ChangeExtension($ManifestPath, $null).TrimEnd('.') + '_report.html'
+    $docsDir = [Environment]::GetFolderPath('MyDocuments')
+    if (-not $docsDir) {
+        if ($env:USERPROFILE) { $docsDir = Join-Path $env:USERPROFILE 'Documents' }
+        elseif ($env:HOME)   { $docsDir = Join-Path $env:HOME 'Documents' }
+        else { throw "Unable to determine Documents directory for default report output; specify -OutPath." }
+    }
+    $reportsDir = Join-Path $docsDir 'windows-debloat-reports'
+    try {
+        if (-not (Test-Path -LiteralPath $reportsDir)) {
+            New-Item -Path $reportsDir -ItemType Directory -Force | Out-Null
+        }
+    } catch {
+        throw "Failed to create report directory '$reportsDir': $($_.Exception.Message)"
+    }
+    $baseName = [IO.Path]::GetFileNameWithoutExtension($ManifestPath)
+    $OutPath = Get-UniqueReportPath -Directory $reportsDir -BaseName $baseName
+} else {
+    $OutPath = Resolve-FsPath $OutPath
+    $outParent = Split-Path -Parent $OutPath
+    if ($outParent -and -not (Test-Path -LiteralPath $outParent)) {
+        try {
+            New-Item -Path $outParent -ItemType Directory -Force | Out-Null
+        } catch {
+            throw "Failed to create report output directory '$outParent': $($_.Exception.Message)"
+        }
+    }
 }
 
 function Esc($s) {
@@ -240,5 +285,10 @@ $($stepPills.ToString())
 </html>
 "@
 
-[IO.File]::WriteAllText($OutPath, $html, (New-Object Text.UTF8Encoding($false)))
+try {
+    [IO.File]::WriteAllText($OutPath, $html, (New-Object Text.UTF8Encoding($false)))
+} catch {
+    Write-Output "[ERROR] Failed to write report to '$OutPath': $($_.Exception.Message)"
+    exit 1
+}
 Write-Output "REPORT_GENERATED: $OutPath"

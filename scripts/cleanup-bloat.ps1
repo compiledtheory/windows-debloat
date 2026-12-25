@@ -26,12 +26,311 @@ param(
     [switch]$CleanUpdateCache,
     [switch]$ClearTemp,
     [string[]]$Exclude = @(),
+    [string]$ExcludeFile,
     [switch]$DryRun,
     [int]$TimeoutSeconds = 90
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
+
+# ==============================================================================
+# EXCLUSION NORMALIZATION & INTEGRITY VERIFICATION
+# ==============================================================================
+function Resolve-ExclusionList {
+    param(
+        [string[]]$RawValues = @(),
+        [string]$FilePath
+    )
+
+    $combined = New-Object System.Collections.Generic.List[string]
+    foreach ($val in @($RawValues)) {
+        if ($null -ne $val) { [void]$combined.Add([string]$val) }
+    }
+
+    if ($FilePath) {
+        $resolvedFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($FilePath)
+        if (-not (Test-Path -LiteralPath $resolvedFile)) {
+            throw "INVALID_EXCLUDE_INPUT: ExcludeFile not found: $resolvedFile"
+        }
+        try {
+            $lines = [IO.File]::ReadAllLines($resolvedFile, [Text.Encoding]::UTF8)
+        } catch {
+            throw "INVALID_EXCLUDE_INPUT: Failed to read ExcludeFile '$resolvedFile': $($_.Exception.Message)"
+        }
+        foreach ($line in $lines) {
+            if ($line -match '^\s*#') { continue }
+            [void]$combined.Add($line)
+        }
+    }
+
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $result = New-Object System.Collections.Generic.List[string]
+
+    foreach ($entry in $combined) {
+        if ($null -eq $entry) { continue }
+        # Reject control characters (e.g. NUL, CR, LF inside a single token)
+        if ($entry -match '[\x00-\x08\x0B\x0C\x0E-\x1F]') {
+            throw "INVALID_EXCLUDE_INPUT: Exclusion entry contains invalid control characters."
+        }
+        foreach ($part in ($entry -split ',')) {
+            $t = $part.Trim()
+            if (-not $t) { continue }
+
+            # Strip matching surrounding single or double quotes (repeatedly for nested quoting)
+            while ($t.Length -ge 2 -and (
+                ($t.StartsWith('"') -and $t.EndsWith('"')) -or
+                ($t.StartsWith("'") -and $t.EndsWith("'"))
+            )) {
+                $t = $t.Substring(1, $t.Length - 2).Trim()
+            }
+            if (-not $t) { continue }
+
+            # Fail safely on unbalanced quotes or catch-all wildcards
+            if ($t.StartsWith('"') -or $t.EndsWith('"') -or $t.StartsWith("'") -or $t.EndsWith("'")) {
+                throw "INVALID_EXCLUDE_INPUT: Unbalanced quotes in exclusion token '$part'."
+            }
+            if ($t -match '^[\*\?\.\s]+$') {
+                throw "INVALID_EXCLUDE_INPUT: Wildcard-only exclusion token '$t' is invalid."
+            }
+
+            if ($seen.Add($t)) {
+                [void]$result.Add($t)
+            }
+        }
+    }
+
+    return ,$result.ToArray()
+}
+
+function Test-TokenMatchesExclusion {
+    param(
+        [string]$Value,
+        [string]$Exclusion,
+        [ValidateSet('Generic','UWP','Service','App')]
+        [string]$Category = 'Generic'
+    )
+    if (-not $Value -or -not $Exclusion) { return $false }
+
+    $v = $Value.Trim()
+    $e = $Exclusion.Trim()
+
+    # Exact case-insensitive match always wins
+    if ($v -ieq $e) { return $true }
+
+    switch ($Category) {
+        'UWP' {
+            # Strip trailing package family hash (_publisherId) if present
+            $base = $v -replace '_[a-z0-9]{13}$', ''
+            if ($base -ieq $e) { return $true }
+            # Match exact dot-delimited segment (e.g., 'OneNote' matches 'Microsoft.Office.OneNote',
+            # but 'One' or 'Note' or 'Xbox' do NOT match 'Microsoft.Office.OneNote' / 'Microsoft.XboxApp')
+            $segments = $base -split '\.'
+            if ($segments -icontains $e) { return $true }
+            return $false
+        }
+        'Service' {
+            return ($v -ieq $e)
+        }
+        'App' {
+            # Allow exact DisplayName or exact PSChildName match only (no substring matching)
+            return ($v -ieq $e)
+        }
+        default {
+            return ($v -ieq $e)
+        }
+    }
+}
+
+function Test-IsExcluded {
+    param(
+        [string]$Name,
+        [ValidateSet('Generic','UWP','Service','App')]
+        [string]$Category = 'Generic'
+    )
+    if (-not $Name -or -not $script:NormalizedExclusions -or $script:NormalizedExclusions.Count -eq 0) {
+        return $false
+    }
+    foreach ($ex in $script:NormalizedExclusions) {
+        if (Test-TokenMatchesExclusion -Value $Name -Exclusion $ex -Category $Category) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-ExcludedInventory {
+    param([string[]]$Exclusions)
+    $inv = [ordered]@{
+        UWP      = @()
+        Services = @()
+        Apps     = @()
+    }
+    if (-not $Exclusions -or $Exclusions.Count -eq 0) { return $inv }
+
+    # 1. UWP / Appx packages
+    $allAppx = @(Get-AppxPackage -ErrorAction Stop)
+    foreach ($pkg in $allAppx) {
+        $matched = $false
+        foreach ($ex in $Exclusions) {
+            if ((Test-TokenMatchesExclusion -Value $pkg.Name -Exclusion $ex -Category 'UWP') -or
+                (Test-TokenMatchesExclusion -Value $pkg.PackageFamilyName -Exclusion $ex -Category 'UWP')) {
+                $matched = $true; break
+            }
+        }
+        if ($matched) {
+            $inv.UWP += [PSCustomObject]@{
+                Name              = $pkg.Name
+                PackageFamilyName = $pkg.PackageFamilyName
+                PackageFullName   = $pkg.PackageFullName
+                InstallLocation   = $pkg.InstallLocation
+            }
+        }
+    }
+
+    # 2. Windows services
+    $allSvcs = @(Get-Service -ErrorAction Stop)
+    foreach ($svc in $allSvcs) {
+        $matched = $false
+        foreach ($ex in $Exclusions) {
+            if ((Test-TokenMatchesExclusion -Value $svc.Name -Exclusion $ex -Category 'Service') -or
+                (Test-TokenMatchesExclusion -Value $svc.DisplayName -Exclusion $ex -Category 'Service')) {
+                $matched = $true; break
+            }
+        }
+        if ($matched) {
+            $inv.Services += [PSCustomObject]@{
+                Name        = $svc.Name
+                DisplayName = $svc.DisplayName
+                StartType   = [string]$svc.StartType
+                Status      = [string]$svc.Status
+            }
+        }
+    }
+
+    # 3. Traditional installed applications (Uninstall registry keys)
+    $regRoots = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )
+    foreach ($root in $regRoots) {
+        $items = @(Get-ItemProperty -Path $root -ErrorAction SilentlyContinue)
+        foreach ($item in $items) {
+            if (-not $item.DisplayName) { continue }
+            $matched = $false
+            foreach ($ex in $Exclusions) {
+                if ((Test-TokenMatchesExclusion -Value $item.DisplayName -Exclusion $ex -Category 'App') -or
+                    (Test-TokenMatchesExclusion -Value $item.PSChildName -Exclusion $ex -Category 'App')) {
+                    $matched = $true; break
+                }
+            }
+            if ($matched) {
+                $inv.Apps += [PSCustomObject]@{
+                    DisplayName  = $item.DisplayName
+                    PSChildName  = $item.PSChildName
+                    RegistryPath = $item.PSPath
+                }
+            }
+        }
+    }
+
+    return $inv
+}
+
+function Test-ExcludedInventory {
+    param($Baseline)
+    $violations = New-Object System.Collections.Generic.List[object]
+
+    # Re-query UWP independently
+    if ($Baseline.UWP.Count -gt 0) {
+        $curAppx = @(Get-AppxPackage -ErrorAction Stop)
+        foreach ($b in $Baseline.UWP) {
+            $found = $curAppx | Where-Object { $_.PackageFamilyName -ieq $b.PackageFamilyName -or $_.Name -ieq $b.Name }
+            if (-not $found) {
+                [void]$violations.Add([PSCustomObject]@{ Category = 'UWP'; Identifier = $b.Name; Reason = 'Missing'; Baseline = $b })
+            }
+        }
+    }
+
+    # Re-query Services independently
+    if ($Baseline.Services.Count -gt 0) {
+        $curSvcs = @(Get-Service -ErrorAction Stop)
+        foreach ($b in $Baseline.Services) {
+            $found = $curSvcs | Where-Object { $_.Name -ieq $b.Name } | Select-Object -First 1
+            if (-not $found) {
+                [void]$violations.Add([PSCustomObject]@{ Category = 'Service'; Identifier = $b.Name; Reason = 'Missing'; Baseline = $b })
+            } elseif ($b.StartType -ne 'Disabled' -and [string]$found.StartType -eq 'Disabled') {
+                [void]$violations.Add([PSCustomObject]@{ Category = 'Service'; Identifier = $b.Name; Reason = "UnexpectedlyDisabled (was $($b.StartType))"; Baseline = $b })
+            }
+        }
+    }
+
+    # Re-query Uninstall registry entries independently
+    if ($Baseline.Apps.Count -gt 0) {
+        foreach ($b in $Baseline.Apps) {
+            if (-not (Test-Path -LiteralPath $b.RegistryPath)) {
+                [void]$violations.Add([PSCustomObject]@{ Category = 'App'; Identifier = $b.DisplayName; Reason = 'Missing'; Baseline = $b })
+            }
+        }
+    }
+
+    return ,$violations.ToArray()
+}
+
+function Restore-ExcludedViolations {
+    param([object[]]$Violations)
+    foreach ($v in $Violations) {
+        if ($v.Category -eq 'UWP' -and $v.Baseline.InstallLocation) {
+            $manifest = Join-Path $v.Baseline.InstallLocation 'AppxManifest.xml'
+            if (Test-Path -LiteralPath $manifest) {
+                Write-Output "[RESTORE] Re-registering excluded UWP package: $($v.Identifier)"
+                try { Add-AppxPackage -Register $manifest -DisableDevelopmentMode -ErrorAction Stop } catch {
+                    Write-Output "[ERROR] Failed to restore UWP $($v.Identifier): $($_.Exception.Message)"
+                }
+            } else {
+                Write-Output "[ERROR] Cannot restore UWP $($v.Identifier): AppxManifest.xml not found at $manifest"
+            }
+        } elseif ($v.Category -eq 'Service' -and $v.Reason -like 'UnexpectedlyDisabled*') {
+            Write-Output "[RESTORE] Restoring excluded service StartType: $($v.Identifier) -> $($v.Baseline.StartType)"
+            try {
+                Set-Service -Name $v.Identifier -StartupType $v.Baseline.StartType -ErrorAction Stop
+                if ($v.Baseline.Status -eq 'Running') {
+                    Start-Service -Name $v.Identifier -ErrorAction Stop
+                }
+            } catch {
+                Write-Output "[ERROR] Failed to restore service $($v.Identifier): $($_.Exception.Message)"
+            }
+        } else {
+            Write-Output "[ERROR] No safe automatic restore mechanism for $($v.Category) '$($v.Identifier)' ($($v.Reason)). Manual reinstall or System Restore required."
+        }
+    }
+}
+
+# Normalize exclusions centrally BEFORE any cleanup action; fail safely on malformed input
+try {
+    $script:NormalizedExclusions = Resolve-ExclusionList -RawValues $Exclude -FilePath $ExcludeFile
+} catch {
+    Write-Output "[ERROR] $($_.Exception.Message)"
+    exit 2
+}
+
+if ($script:NormalizedExclusions.Count -gt 0) {
+    Write-Output ("=== EXCLUSIONS ACTIVE ({0}): {1} ===" -f $script:NormalizedExclusions.Count, ($script:NormalizedExclusions -join ', '))
+}
+
+# Capture baseline state of existing excluded items before making any changes
+$script:ExcludedBaseline = $null
+if ($script:NormalizedExclusions.Count -gt 0) {
+    try {
+        $script:ExcludedBaseline = Get-ExcludedInventory -Exclusions $script:NormalizedExclusions
+        Write-Output ("=== EXCLUSION BASELINE: UWP={0} | Services={1} | Apps={2} ===" -f `
+            $script:ExcludedBaseline.UWP.Count, $script:ExcludedBaseline.Services.Count, $script:ExcludedBaseline.Apps.Count)
+    } catch {
+        Write-Output "[ERROR] [EXCLUSION-BASELINE-FAILED] Unable to snapshot excluded items before cleanup: $($_.Exception.Message)"
+        exit 3
+    }
+}
 
 if ($All) {
     $Tier1PUPs = $true
@@ -47,8 +346,13 @@ function Invoke-Step($Label, [scriptblock]$Action) {
 }
 
 function Stop-AndDisableService($Name) {
-    if (Test-IsExcluded $Name) { Write-Output "[KEEP] Service $Name (excluded)"; return }
-    $svc = Get-Service -Name $Name
+    $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if (Test-IsExcluded -Name $Name -Category 'Service') {
+        Write-Output "[KEEP] Service $Name (excluded)"; return
+    }
+    if ($svc -and (Test-IsExcluded -Name $svc.DisplayName -Category 'Service')) {
+        Write-Output "[KEEP] Service $Name [$($svc.DisplayName)] (excluded)"; return
+    }
     if (-not $svc) { return }
     Invoke-Step "Stop & disable service: $Name" {
         Stop-Service -Name $Name -Force
@@ -75,13 +379,6 @@ function Set-RegDWord($Path, $Name, $Value) {
     }
 }
 
-function Test-IsExcluded($Name) {
-    foreach ($ex in $Exclude) {
-        if ($ex -and $Name -like "*$ex*") { return $true }
-    }
-    return $false
-}
-
 function Invoke-RegistryUninstalls($Pattern) {
     $regRoots = @(
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -90,7 +387,8 @@ function Invoke-RegistryUninstalls($Pattern) {
     )
     $regRoots | ForEach-Object {
         Get-ItemProperty $_ | Where-Object { $_.DisplayName -match $Pattern } | ForEach-Object {
-            if (Test-IsExcluded $_.DisplayName) {
+            if ((Test-IsExcluded -Name $_.DisplayName -Category 'App') -or
+                (Test-IsExcluded -Name $_.PSChildName -Category 'App')) {
                 Write-Output "[KEEP] $($_.DisplayName) (excluded)"
                 return
             }
@@ -115,9 +413,12 @@ function Invoke-RegistryUninstalls($Pattern) {
 function Remove-UwpList($Names) {
     $count = 0
     foreach ($app in $Names) {
-        if (Test-IsExcluded $app) { Write-Output "[KEEP] UWP $app (excluded)"; continue }
-        $pkg = Get-AppxPackage -Name $app
+        if (Test-IsExcluded -Name $app -Category 'UWP') { Write-Output "[KEEP] UWP $app (excluded)"; continue }
+        $pkg = Get-AppxPackage -Name $app -ErrorAction SilentlyContinue
         if ($pkg) {
+            if (Test-IsExcluded -Name $pkg.PackageFamilyName -Category 'UWP') {
+                Write-Output "[KEEP] UWP $($pkg.Name) [$($pkg.PackageFamilyName)] (excluded)"; continue
+            }
             Invoke-Step "Remove UWP: $app" { $pkg | Remove-AppxPackage }
             $count++
         }
@@ -318,6 +619,43 @@ if ($ClearTemp) {
     Write-Output "`n=== CLEARING STALE %TEMP% FILES ==="
     Invoke-Step "Remove stale files in $env:TEMP" {
         Get-ChildItem -Path $env:TEMP -Force | Remove-Item -Recurse -Force
+    }
+}
+
+# ==============================================================================
+# POST-CLEANUP INDEPENDENT EXCLUSION VERIFICATION GATE
+# ==============================================================================
+if ($script:NormalizedExclusions.Count -gt 0 -and -not $DryRun) {
+    Write-Output "`n=== VERIFYING EXCLUSIONS ==="
+    try {
+        $violations = @(Test-ExcludedInventory -Baseline $script:ExcludedBaseline)
+    } catch {
+        Write-Output "[ERROR] [EXCLUSION-VERIFY-FAILED] Independent exclusion verification failed: $($_.Exception.Message)"
+        exit 3
+    }
+
+    if ($violations.Count -gt 0) {
+        Write-Output "[ERROR] [EXCLUSION-VIOLATION] $($violations.Count) excluded item(s) missing or altered after cleanup:"
+        foreach ($v in $violations) {
+            Write-Output ("  - [{0}] {1} ({2})" -f $v.Category, $v.Identifier, $v.Reason)
+        }
+        Restore-ExcludedViolations -Violations $violations
+        try {
+            $remaining = @(Test-ExcludedInventory -Baseline $script:ExcludedBaseline)
+        } catch {
+            Write-Output "[ERROR] [EXCLUSION-VERIFY-FAILED] Post-restore re-verification failed: $($_.Exception.Message)"
+            exit 3
+        }
+        if ($remaining.Count -gt 0) {
+            Write-Output "[ERROR] [EXCLUSION-VIOLATION-UNRESOLVED] $($remaining.Count) exclusion violation(s) remain unresolved:"
+            foreach ($r in $remaining) {
+                Write-Output ("  - [{0}] {1} ({2})" -f $r.Category, $r.Identifier, $r.Reason)
+            }
+            exit 1
+        }
+        Write-Output "[OK] All excluded items were restored and re-verified."
+    } else {
+        Write-Output "[OK] All previously existing excluded items verified intact."
     }
 }
 

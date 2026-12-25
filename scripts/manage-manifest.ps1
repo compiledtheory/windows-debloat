@@ -46,6 +46,16 @@ param(
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+function Resolve-FsPath([string]$Path) {
+    if (-not $Path) { return $Path }
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+}
+
+$RunsDir = Resolve-FsPath $RunsDir
+if ($ManifestPath) {
+    $ManifestPath = Resolve-FsPath $ManifestPath
+}
 New-Item -Path $RunsDir -ItemType Directory -Force | Out-Null
 
 function Get-LocalMachineIdentity {
@@ -61,22 +71,35 @@ function Get-LocalMachineIdentity {
 }
 
 function Write-ManifestAtomic($Obj, $Path) {
+    $resolved = Resolve-FsPath $Path
+    $parent = Split-Path -Parent $resolved
+    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+        New-Item -Path $parent -ItemType Directory -Force | Out-Null
+    }
     $json = $Obj | ConvertTo-Json -Depth 6
-    $tmp  = "$Path.tmp.$PID"
-    $bak  = "$Path.bak"
-    [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
-    if (Test-Path -LiteralPath $Path) {
-        [IO.File]::Replace($tmp, $Path, $bak)
-        if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
-    } else {
-        [IO.File]::Move($tmp, $Path)
+    $tmp  = "$resolved.tmp.$PID"
+    $bak  = "$resolved.bak"
+    try {
+        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
+        if (Test-Path -LiteralPath $resolved) {
+            [IO.File]::Replace($tmp, $resolved, $bak)
+            if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
+        } else {
+            [IO.File]::Move($tmp, $resolved)
+        }
+    } catch {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+        throw
     }
 }
 
 function Get-PlanSha256($Manifest) {
     $planContent = ''
-    if ($Manifest.plan.plan_file -and (Test-Path -LiteralPath $Manifest.plan.plan_file)) {
-        $planContent = [IO.File]::ReadAllText($Manifest.plan.plan_file, [Text.Encoding]::UTF8)
+    if ($Manifest.plan.plan_file) {
+        $resolvedPlan = Resolve-FsPath $Manifest.plan.plan_file
+        if (Test-Path -LiteralPath $resolvedPlan) {
+            $planContent = [IO.File]::ReadAllText($resolvedPlan, [Text.Encoding]::UTF8)
+        }
     }
     $canonical = [ordered]@{
         switches = @($Manifest.plan.switches)
