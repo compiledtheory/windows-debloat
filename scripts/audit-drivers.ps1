@@ -96,7 +96,7 @@ try {
 }
 
 Write-Output "`n=== 7. OEM DRIVER STORE SUMMARY ==="
-$oemCount = (pnputil /enum-drivers 2>$null | Select-String -Pattern 'oem\d+\.inf').Count
+$oemCount = @(pnputil /enum-drivers 2>$null | Select-String -Pattern 'oem\d+\.inf').Count
 Write-Output "Installed third-party OEM driver packages in DriverStore: $oemCount"
 
 Write-Output "=== DRIVERS_AUDIT_DONE ==="

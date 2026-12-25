@@ -103,12 +103,11 @@ foreach ($t in $targets) {
     if ($null -ne $mb) { Write-Output ("{0,-32}: {1} MB" -f $t.Name, $mb) }
     else { Write-Output ("{0,-32}: (not present)" -f $t.Name) }
 }
-@('C:\hiberfil.sys','C:\pagefile.sys','C:\swapfile.sys') | ForEach-Object {
-    if (Test-Path -LiteralPath $_) {
-        $f = Get-Item -LiteralPath $_ -Force
-        Write-Output ("{0,-32}: {1} MB" -f $_, [math]::Round($f.Length/1MB, 1))
+Get-ChildItem -LiteralPath 'C:\' -Force -File |
+    Where-Object { $_.Name -in @('hiberfil.sys','pagefile.sys','swapfile.sys') } |
+    ForEach-Object {
+        Write-Output ("{0,-32}: {1} MB" -f $_.FullName, [math]::Round($_.Length/1MB, 1))
     }
-}
 
 Write-Output "`n=== 4. POWER PLAN & VISUAL EFFECTS ==="
 $scheme = powercfg /getactivescheme

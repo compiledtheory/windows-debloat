@@ -45,6 +45,7 @@ function Invoke-Step($Label, [scriptblock]$Action) {
 }
 
 function Stop-AndDisableService($Name) {
+    if (Test-IsExcluded $Name) { Write-Output "[KEEP] Service $Name (excluded)"; return }
     $svc = Get-Service -Name $Name
     if (-not $svc) { return }
     Invoke-Step "Stop & disable service: $Name" {
@@ -98,11 +99,11 @@ function Invoke-RegistryUninstalls($Pattern) {
                 Invoke-UninstallerWithTimeout $_.DisplayName 'msiexec.exe' "/X$($_.PSChildName) /qn /norestart" 60
             } elseif ($u -match '^"([^"]+)"\s*(.*)$') {
                 $exe = $Matches[1]; $arg = $Matches[2]
-                if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall') { $arg = "$arg /S".Trim() }
+                if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall|/quiet|/qn') { $arg = "$arg /S".Trim() }
                 Invoke-UninstallerWithTimeout $_.DisplayName $exe $arg 90
             } elseif ($u -match '^(\S+\.exe)\s*(.*)$') {
                 $exe = $Matches[1]; $arg = $Matches[2]
-                if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall') { $arg = "$arg /S".Trim() }
+                if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall|/quiet|/qn') { $arg = "$arg /S".Trim() }
                 Invoke-UninstallerWithTimeout $_.DisplayName $exe $arg 90
             }
         }

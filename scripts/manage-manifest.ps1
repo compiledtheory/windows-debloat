@@ -46,8 +46,8 @@ switch ($Action) {
         }
         $files | ForEach-Object {
             $m = Get-Content $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-            $done = ($m.steps.PSObject.Properties | Where-Object { $_.Value -eq 'done' }).Count
-            $total = ($m.steps.PSObject.Properties).Count
+            $done = @($m.steps.PSObject.Properties | Where-Object { $_.Value -eq 'done' }).Count
+            $total = @($m.steps.PSObject.Properties).Count
             [PSCustomObject]@{
                 RunId    = $m.run_id
                 Mode     = $m.mode

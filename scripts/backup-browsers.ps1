@@ -69,8 +69,8 @@ function Export-ChromiumBookmarksHtml($BookmarksJsonPath, $OutHtmlPath) {
         }
 
         if ($json.roots.bookmark_bar) { Walk-Node $json.roots.bookmark_bar 1 $true }
-        if ($json.roots.other -and $json.roots.other.children.Count -gt 0) { Walk-Node $json.roots.other 1 $false }
-        if ($json.roots.synced -and $json.roots.synced.children.Count -gt 0) { Walk-Node $json.roots.synced 1 $false }
+        if ($json.roots.other -and @($json.roots.other.children).Count -gt 0) { Walk-Node $json.roots.other 1 $false }
+        if ($json.roots.synced -and @($json.roots.synced.children).Count -gt 0) { Walk-Node $json.roots.synced 1 $false }
         [void]$sb.AppendLine('</DL><p>')
 
         [IO.File]::WriteAllText($OutHtmlPath, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))

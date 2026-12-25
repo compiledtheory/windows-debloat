@@ -45,4 +45,4 @@ fi
 REMOTE_NAME="ag_tmp_$(date +%s)_$$.ps1"
 scp -q -o ControlPath="$SOCK" -o BatchMode=yes "$SCRIPT" "${TARGET}:${REMOTE_NAME}"
 ssh -o ControlPath="$SOCK" -o BatchMode=yes "$TARGET" \
-    "powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\\${REMOTE_NAME} $* & del /f /q %USERPROFILE%\\${REMOTE_NAME}"
+    "cmd /v:on /c \"powershell -NoProfile -ExecutionPolicy Bypass -File \"%USERPROFILE%\\${REMOTE_NAME}\" $* & set EC=!ERRORLEVEL! & del /f /q \"%USERPROFILE%\\${REMOTE_NAME}\" >nul 2>&1 & exit /b !EC!\""
