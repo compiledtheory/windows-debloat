@@ -53,7 +53,22 @@ $snapshot = [PSCustomObject]@{
     RunKeys             = $runKeys
 }
 
-$snapshot | ConvertTo-Json -Depth 4 | Out-File -FilePath $outFile -Encoding UTF8
+$json = $snapshot | ConvertTo-Json -Depth 4
+$tmpFile = "$outFile.tmp.$PID"
+try {
+    [IO.File]::WriteAllText($tmpFile, $json, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::Move($tmpFile, $outFile)
+} catch {
+    if (Test-Path -LiteralPath $tmpFile) { Remove-Item -LiteralPath $tmpFile -Force -ErrorAction SilentlyContinue }
+    Write-Output "[ERROR] Failed to write state snapshot '$outFile': $($_.Exception.Message)"
+    exit 1
+}
+
+$userSid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
+& icacls.exe $outFile /inheritance:r /grant:r "*${userSid}:F" '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Output "[WARN] icacls failed to restrict ACLs on '$outFile' (exit $LASTEXITCODE)."
+}
 Write-Output "[OK] State snapshot saved: $outFile ($($services.Count) services)"
 
 try {

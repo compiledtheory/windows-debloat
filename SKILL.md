@@ -467,7 +467,16 @@ asks to migrate browsers, using [migrate-browser.ps1](./scripts/migrate-browser.
    Explicit `-OutPath` overrides are preserved. Fails clearly if the report cannot be written.
 4. Note any uninstallers that hit timeout (e.g. interactive Edge/Copilot/McAfee installers) for 1-click removal in *Settings → Apps*.
 5. Recommend a **reboot** so pending service deletions and Explorer/Feeds/Edge policies take full effect.
-6. **Delete temporary sensitive backups:** Once the user confirms browsers, bookmarks, and Windows are healthy after reboot, delete `Desktop\BrowserBackup_*` (especially if `-IncludeCredentials` was used) and optionally keep or delete `Desktop\SystemStateBackup_*.json` per user preference.
+   - **Filesystem checks (`chkdsk`) — distinguish modes explicitly:**
+
+     | Operation | Purpose |
+     | --- | --- |
+     | `chkdsk C:` | Check filesystem without requesting repairs |
+     | `chkdsk C: /scan` | Online NTFS scan |
+     | `chkdsk C: /f` | Schedule offline filesystem repairs when necessary |
+
+     Never recommend `chkdsk C: /f` merely as part of a standard post-cleanup reboot procedure — only suggest `/f` when a read-only check or `/scan` explicitly reports filesystem corruption requiring offline repair.
+6. **Delete temporary sensitive backups:** Do **not** delete `Desktop\BrowserBackup_*` solely because `chkdsk` or a reboot finished. Only delete it (especially if `-IncludeCredentials` was used) after the user confirms **all four** checks: (1) Windows boots normally, (2) browsers work, (3) bookmarks are present, and (4) the filesystem is healthy. Optionally keep or delete `Desktop\SystemStateBackup_*.json` per user preference.
 7. *(Remote Mode on Linux/macOS only)* Close the local SSH control socket when done:
    ```bash
    ssh -O exit -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>

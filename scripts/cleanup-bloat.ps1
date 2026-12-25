@@ -27,12 +27,38 @@ param(
     [switch]$ClearTemp,
     [string[]]$Exclude = @(),
     [string]$ExcludeFile,
+    [string]$ManifestPath,
+    [switch]$RequireApprovedPlan,
     [switch]$DryRun,
     [int]$TimeoutSeconds = 90
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
+$script:CleanupErrors = New-Object System.Collections.Generic.List[string]
+
+if ($RequireApprovedPlan -or $ManifestPath) {
+    if (-not $ManifestPath) {
+        Write-Output "[ERROR] [APPROVAL-GATE] -RequireApprovedPlan requires -ManifestPath."
+        exit 2
+    }
+    $mmScript = Join-Path $PSScriptRoot 'manage-manifest.ps1'
+    if (-not (Test-Path -LiteralPath $mmScript)) {
+        Write-Output "[ERROR] [APPROVAL-GATE] manage-manifest.ps1 not found at $mmScript"
+        exit 3
+    }
+    try {
+        $verifyOut = & $mmScript -Action verify -ManifestPath $ManifestPath
+        if ($verifyOut -notmatch 'Approved=True') {
+            Write-Output "[ERROR] [APPROVAL-GATE] Manifest plan is not approved: $ManifestPath"
+            exit 2
+        }
+        Write-Output "=== APPROVAL GATE PASSED: $verifyOut ==="
+    } catch {
+        Write-Output "[ERROR] [APPROVAL-GATE] $($_.Exception.Message)"
+        exit 2
+    }
+}
 
 # ==============================================================================
 # EXCLUSION NORMALIZATION & INTEGRITY VERIFICATION
@@ -360,9 +386,20 @@ function Stop-AndDisableService($Name) {
     }
     if (-not $svc) { return }
     Invoke-Step "Stop & disable service: $Name" {
-        Stop-Service -Name $Name -Force
-        Set-Service -Name $Name -StartupType Disabled
-        Write-Output "[SVC-OFF] $Name"
+        try {
+            Stop-Service -Name $Name -Force -ErrorAction Stop
+        } catch {
+            if ($_.Exception.Message -notmatch 'has not been started|cannot stop') {
+                $script:CleanupErrors.Add("Stop-Service $Name : $($_.Exception.Message)")
+            }
+        }
+        try {
+            Set-Service -Name $Name -StartupType Disabled -ErrorAction Stop
+            Write-Output "[SVC-OFF] $Name"
+        } catch {
+            $script:CleanupErrors.Add("Set-Service $Name : $($_.Exception.Message)")
+            Write-Output "[ERR]  Service $Name : $($_.Exception.Message)"
+        }
     }
 }
 
@@ -371,9 +408,21 @@ function Invoke-UninstallerWithTimeout($Name, $File, $Arguments, $Sec = $Timeout
     Invoke-Step "Uninstall $Name ($File $Arguments)" {
         Write-Output "[RUN]  $Name"
         $p = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru -WindowStyle Hidden
-        if (-not $p) { Write-Output "[ERR]  $Name (failed to start)"; return }
-        if ($p.WaitForExit($Sec * 1000)) { Write-Output "[OK]   $Name (exit $($p.ExitCode))" }
-        else { try { $p.Kill() } catch {}; Write-Output "[TIMEOUT] $Name (killed after ${Sec}s)" }
+        if (-not $p) {
+            $script:CleanupErrors.Add("Uninstaller failed to start: $Name")
+            Write-Output "[ERR]  $Name (failed to start)"
+            return
+        }
+        if ($p.WaitForExit($Sec * 1000)) {
+            Write-Output "[OK]   $Name (exit $($p.ExitCode))"
+            if ($p.ExitCode -notin @(0, 3010)) {
+                $script:CleanupErrors.Add("Uninstaller non-zero exit: $Name (exit $($p.ExitCode))")
+            }
+        } else {
+            try { $p.Kill() } catch {}
+            $script:CleanupErrors.Add("Uninstaller timeout: $Name (killed after ${Sec}s)")
+            Write-Output "[TIMEOUT] $Name (killed after ${Sec}s)"
+        }
     }
 }
 
@@ -436,13 +485,23 @@ if ($Tier1PUPs) {
     @('RestoroActiveProtection','CCleaner7','AvastBrowserUpdate') | ForEach-Object { Stop-AndDisableService $_ }
 
     Invoke-Step "Kill PUP processes & remove Avast/Piriform/Pokki/Flash tasks" {
-        Get-Process -Name 'RestoroProtection','RestoroApp','CCleaner_service','CCleaner','CCleanerBugReport','AvastBrowserUpdate' | Stop-Process -Force
-        Get-ScheduledTask | Where-Object {
+        Get-Process -Name 'RestoroProtection','RestoroApp','CCleaner_service','CCleaner','CCleanerBugReport','AvastBrowserUpdate' -ErrorAction SilentlyContinue | ForEach-Object {
+            if (Test-IsExcluded -Name $_.Name -Category 'App') { Write-Output "[KEEP] Process $($_.Name) (excluded)" }
+            else { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+        }
+        Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
             $_.TaskPath -like '\Piriform*' -or $_.TaskPath -like '\AVAST*' -or
             $_.TaskName -match 'AvastUpdate|SweetLabs|Adobe Flash Player'
-        } | Unregister-ScheduledTask -Confirm:$false
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Restoro'
-        Remove-ItemProperty -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Skype for Desktop'
+        } | ForEach-Object {
+            if (Test-IsExcluded -Name $_.TaskName -Category 'App') { Write-Output "[KEEP] Task $($_.TaskName) (excluded)" }
+            else { Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }
+        }
+        if (-not (Test-IsExcluded -Name 'Restoro' -Category 'App')) {
+            Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Restoro' -ErrorAction SilentlyContinue
+        }
+        if (-not (Test-IsExcluded -Name 'Skype for Desktop' -Category 'App')) {
+            Remove-ItemProperty -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Skype for Desktop' -ErrorAction SilentlyContinue
+        }
     }
 
     Invoke-RegistryUninstalls '^(Restoro|CCleaner|Avast Update Helper|McAfee WebAdvisor|Host App Service|Adobe Flash Player|Adobe AIR|Skype |Amazon 1Button App)'
@@ -458,9 +517,13 @@ if ($Tier2OEM) {
         ForEach-Object { Stop-AndDisableService $_ }
 
     Invoke-Step "Remove Lenovo scheduled tasks & OEM Run keys" {
-        Get-ScheduledTask | Where-Object { $_.TaskPath -like '\Lenovo*' -or $_.TaskName -eq 'PDVDServ Task' } |
-            Unregister-ScheduledTask -Confirm:$false
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'PhoneCompanion'
+        Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -like '\Lenovo*' -or $_.TaskName -eq 'PDVDServ Task' } | ForEach-Object {
+            if (Test-IsExcluded -Name $_.TaskName -Category 'App') { Write-Output "[KEEP] Task $($_.TaskName) (excluded)" }
+            else { Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }
+        }
+        if (-not (Test-IsExcluded -Name 'PhoneCompanion' -Category 'App')) {
+            Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'PhoneCompanion' -ErrorAction SilentlyContinue
+        }
     }
 
     Invoke-RegistryUninstalls '^(Lenovo Vantage Service|Lenovo Solution Center|Lenovo PhoneCompanion|Lenovo Mobile Phone Wireless Import|Lenovo FusionEngine|Metric Collection SDK|CCSDK|UESDK|SHAREit|Dependency Package Update|User Manuals|Instrukcje użytkownika)'
@@ -477,7 +540,10 @@ if ($Tier2OEM) {
 if ($Tier3UWPAndTelemetry) {
     Write-Output "`n=== TIER 3: Microsoft Bloat, Background Apps & Telemetry ==="
     Invoke-Step "Stop PhoneExperienceHost, CompatTelRunner, Cortana" {
-        Get-Process -Name 'PhoneExperienceHost','CompatTelRunner','Cortana' | Stop-Process -Force
+        Get-Process -Name 'PhoneExperienceHost','CompatTelRunner','Cortana' -ErrorAction SilentlyContinue | ForEach-Object {
+            if (Test-IsExcluded -Name $_.Name -Category 'App') { Write-Output "[KEEP] Process $($_.Name) (excluded)" }
+            else { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+        }
     }
 
     # Taskbar Feeds, Game Bar, Edge Boost, Start Bing Search, ContentDeliveryManager (silent app installs only)
@@ -584,9 +650,13 @@ if ($RestoreDefenderDefaults) {
 if ($DisableOneDriveStartup) {
     Write-Output "`n=== DISABLING ONEDRIVE AUTO-START (FILES PRESERVED) ==="
     Invoke-Step "Stop OneDrive & disable Run key + scheduled tasks" {
-        Get-Process -Name 'OneDrive','OneDrive.Sync.Service' | Stop-Process -Force
-        Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OneDrive'
-        Get-ScheduledTask | Where-Object { $_.TaskName -like 'OneDrive*' } | Disable-ScheduledTask | Out-Null
+        if ((Test-IsExcluded -Name 'OneDrive' -Category 'App') -or (Test-IsExcluded -Name 'Microsoft.OneDrive' -Category 'App')) {
+            Write-Output "[KEEP] OneDrive (excluded)"
+            return
+        }
+        Get-Process -Name 'OneDrive','OneDrive.Sync.Service' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OneDrive' -ErrorAction SilentlyContinue
+        Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'OneDrive*' } | Disable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null
     }
 }
 
@@ -610,10 +680,12 @@ if ($OptimizeVisualFX) {
 
 if ($CleanUpdateCache) {
     Write-Output "`n=== CLEARING WINDOWS UPDATE DOWNLOAD CACHE ==="
-    Invoke-Step "Stop wuauserv/BITS, clear SoftwareDistribution\Download, restart wuauserv" {
-        Stop-Service -Name wuauserv,BITS -Force
-        Get-ChildItem -Path 'C:\Windows\SoftwareDistribution\Download' -Force | Remove-Item -Recurse -Force
-        Start-Service -Name wuauserv
+    Invoke-Step "Stop wuauserv/BITS, clear SoftwareDistribution\Download, restart wuauserv/BITS" {
+        $bitsWasRunning = (Get-Service -Name BITS -ErrorAction SilentlyContinue).Status -eq 'Running'
+        Stop-Service -Name wuauserv,BITS -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath 'C:\Windows\SoftwareDistribution\Download' -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Start-Service -Name wuauserv -ErrorAction SilentlyContinue
+        if ($bitsWasRunning) { Start-Service -Name BITS -ErrorAction SilentlyContinue }
     }
 }
 
@@ -659,6 +731,12 @@ if ($script:NormalizedExclusions.Count -gt 0 -and -not $DryRun) {
     } else {
         Write-Output "[OK] All previously existing excluded items verified intact."
     }
+}
+
+if ($script:CleanupErrors.Count -gt 0 -and -not $DryRun) {
+    Write-Output "`n=== CLEANUP_COMPLETED_WITH_ERRORS ($($script:CleanupErrors.Count)) ==="
+    foreach ($e in $script:CleanupErrors) { Write-Output "  - $e" }
+    exit 1
 }
 
 Write-Output "`n=== CLEANUP_DONE (Reboot recommended) ==="

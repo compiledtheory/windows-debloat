@@ -31,6 +31,9 @@ function Protect-BackupDir($Path) {
     # Restrict access to current user, SYSTEM, and local Administrators
     $userSid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
     & icacls.exe $Path /inheritance:r /grant:r "*${userSid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Output "[WARN] icacls failed to restrict ACLs on '$Path' (exit $LASTEXITCODE)."
+    }
 }
 
 function Convert-ChromeTsToUnix($chromeTs) {

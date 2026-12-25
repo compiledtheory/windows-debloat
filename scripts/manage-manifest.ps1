@@ -42,7 +42,15 @@ param(
     [string]$RunStatus,
     [string]$Note,
     [switch]$ApprovePlan,
-    [string[]]$PlanSwitches
+    [string[]]$PlanSwitches,
+    [string[]]$PlanTargets,
+    [string[]]$PlanKeep,
+    [Nullable[int]]$BeforeFreeRamMb,
+    [Nullable[double]]$BeforeCFreeGb,
+    [Nullable[int]]$BeforeHealthScore,
+    [Nullable[int]]$AfterFreeRamMb,
+    [Nullable[double]]$AfterCFreeGb,
+    [Nullable[int]]$AfterHealthScore
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -342,8 +350,29 @@ switch ($Action) {
                 }
             }
         }
-        if ($RunStatus) { $m.status = $RunStatus }
-        if ($PlanSwitches) { $m.plan.switches = @($PlanSwitches) }
+        if ($PlanSwitches -or $PlanTargets -or $PlanKeep) {
+            if ($m.plan.approved -and -not $ApprovePlan) {
+                throw "PLAN_APPROVAL_INVALIDATED: Modifying plan switches/targets/keep on an approved plan requires re-approval (pass -ApprovePlan)."
+            }
+            if ($PlanSwitches) { $m.plan.switches = @($PlanSwitches) }
+            if ($PlanTargets)  { $m.plan.targets  = @($PlanTargets) }
+            if ($PlanKeep)     { $m.plan.keep     = @($PlanKeep) }
+        }
+        if ($null -ne $BeforeFreeRamMb)   { $m.metrics.before.free_ram_mb  = $BeforeFreeRamMb }
+        if ($null -ne $BeforeCFreeGb)     { $m.metrics.before.c_free_gb    = $BeforeCFreeGb }
+        if ($null -ne $BeforeHealthScore) { $m.metrics.before.health_score = $BeforeHealthScore }
+        if ($null -ne $AfterFreeRamMb)    { $m.metrics.after.free_ram_mb   = $AfterFreeRamMb }
+        if ($null -ne $AfterCFreeGb)      { $m.metrics.after.c_free_gb     = $AfterCFreeGb }
+        if ($null -ne $AfterHealthScore)  { $m.metrics.after.health_score  = $AfterHealthScore }
+        if ($RunStatus) {
+            if ($RunStatus -eq 'completed') {
+                $blocking = @($m.steps.PSObject.Properties | Where-Object { $_.Value -in @('failed','interrupted','in_progress') } | ForEach-Object { "$($_.Name)=$($_.Value)" })
+                if ($blocking.Count -gt 0) {
+                    throw "COMPLETION_GATE_FAILED: Cannot mark manifest completed with unresolved step(s): $($blocking -join ', ')"
+                }
+            }
+            $m.status = $RunStatus
+        }
         if ($ApprovePlan) {
             $m.plan.approved = $true
             $hash = Get-PlanSha256 $m
