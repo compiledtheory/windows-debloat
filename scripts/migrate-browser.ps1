@@ -191,6 +191,19 @@ function Test-SafeInstallDir([string]$Path) {
     return $false
 }
 
+function Test-OwnedByBrowser([string]$CommandText, [string[]]$AllowedDirs) {
+    if (-not $CommandText -or -not $AllowedDirs) { return $false }
+    $expanded = [Environment]::ExpandEnvironmentVariables($CommandText)
+    foreach ($dir in $AllowedDirs) {
+        if (-not $dir) { continue }
+        $fullDir = [IO.Path]::GetFullPath($dir).TrimEnd('\')
+        if ($expanded.IndexOf($fullDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Assert-AdminForMachineChange {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) {
@@ -442,13 +455,17 @@ SECURITY WARNING:
             }
         }
 
-        # 3. Remove clearly browser-specific Run keys
+        # 3. Remove verified browser-owned Run keys (name matches AND command path resides in browser InstallDirs)
         foreach ($runRoot in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run')) {
             if (-not (Test-Path -LiteralPath $runRoot)) { continue }
             $obj = Get-ItemProperty -Path $runRoot -ErrorAction SilentlyContinue
             foreach ($prop in $obj.PSObject.Properties) {
                 if ($prop.Name -match '^PS') { continue }
                 if ($prop.Name -match $spec.RunKeyRx) {
+                    if (-not (Test-OwnedByBrowser -CommandText ([string]$prop.Value) -AllowedDirs $spec.InstallDirs)) {
+                        Write-Output "[SKIP] Run key '$runRoot\$($prop.Name)' name matched, but target '$($prop.Value)' is outside verified $OldBrowser install dirs."
+                        continue
+                    }
                     if ($DryRun) {
                         Write-Output "[DRYRUN] Would remove Run key: $runRoot\$($prop.Name)"
                     } else {
@@ -459,9 +476,14 @@ SECURITY WARNING:
             }
         }
 
-        # 4. Remove clearly browser-specific scheduled tasks (incl. Opera GX Browser Assistant / updaters)
+        # 4. Remove verified browser-owned scheduled tasks (name matches AND action execute path resides in browser InstallDirs)
         $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match $spec.TaskRx })
         foreach ($t in $tasks) {
+            $execPaths = @($t.Actions | ForEach-Object { [string]$_.Execute }) -join ' '
+            if (-not (Test-OwnedByBrowser -CommandText $execPaths -AllowedDirs $spec.InstallDirs)) {
+                Write-Output "[SKIP] Scheduled task '$($t.TaskPath)$($t.TaskName)' name matched, but execute path '$execPaths' is outside verified $OldBrowser install dirs."
+                continue
+            }
             if ($DryRun) {
                 Write-Output "[DRYRUN] Would unregister scheduled task: $($t.TaskPath)$($t.TaskName)"
             } else {

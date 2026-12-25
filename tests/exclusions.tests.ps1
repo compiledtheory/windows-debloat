@@ -39,7 +39,10 @@ Assert-True (Test-TokenMatchesExclusion 'Google Chrome' 'Google Chrome' 'App') '
 
 Assert-True (-not (Test-TokenMatchesExclusion 'Microsoft.Office.OneNote' 'One' 'UWP')) 'Matching: UWP rejects partial prefix substring'
 Assert-True (-not (Test-TokenMatchesExclusion 'Microsoft.Office.OneNote' 'Note' 'UWP')) 'Matching: UWP rejects partial suffix substring'
+Assert-True (-not (Test-TokenMatchesExclusion 'Microsoft.OneNoteSync' 'OneNote' 'UWP')) 'Matching: UWP rejects adjacent segment prefix (OneNote vs OneNoteSync)'
+Assert-True (-not (Test-TokenMatchesExclusion 'Contoso.HPPrinterControl2' 'HPPrinterControl' 'UWP')) 'Matching: UWP rejects numeric-suffixed segment'
 Assert-True (-not (Test-TokenMatchesExclusion 'Microsoft.XboxApp' 'Xbox' 'UWP')) 'Matching: UWP rejects substring inside segment'
+Assert-True (-not (Test-TokenMatchesExclusion 'Microsoft.Office.OneNote_8wekyb3d8bbwe' '8wekyb3d8bbwe' 'UWP')) 'Matching: UWP does not match stripped publisher hash alone'
 Assert-True (-not (Test-TokenMatchesExclusion 'SysMainHelper' 'SysMain' 'Service')) 'Matching: Service rejects substring match'
 Assert-True (-not (Test-TokenMatchesExclusion 'Google Chrome Beta' 'Google Chrome' 'App')) 'Matching: App rejects substring match'
 

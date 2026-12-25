@@ -22,15 +22,18 @@ Before starting a debloat workflow, check whether the skill's local directory is
 
 ```bash
 git -C "<skill-dir>" fetch --quiet origin
-git -C "<skill-dir>" rev-list --count HEAD..origin/main
-git -C "<skill-dir>" rev-list --count origin/main..HEAD
+git -C "<skill-dir>" rev-list --left-right --count HEAD...origin/main   # prints: <ahead> <behind>
 git -C "<skill-dir>" status --porcelain
 ```
 
 - **Never automatically pull** and **never discard local changes**.
 - If the directory is not a Git repository, `origin` is unreachable, or `git fetch` fails, **skip the check and continue** — never treat a failed fetch as evidence that the skill is up to date.
-- If behind `origin/main` (and no uncommitted edits / local divergence conflict), report the number of incoming commits and **ask the user** whether to run `git -C "<skill-dir>" pull --ff-only origin main`.
-- If there are uncommitted changes or local commits ahead of `origin/main`, warn the user and do not pull automatically.
+- Interpret `<ahead> <behind>` explicitly:
+  - **`0 0`** — up to date (nothing to do).
+  - **`0 >0` (behind only)** and clean working tree — report the incoming commit count and **ask the user** whether to run `git -C "<skill-dir>" pull --ff-only origin main`.
+  - **`>0 0` (ahead only)** — local commits exist; do not pull.
+  - **`>0 >0` (diverged)** — warn the user explicitly that histories have diverged (do **not** run `pull --ff-only`; ask how they want to reconcile).
+- If `status --porcelain` is non-empty, warn about uncommitted local edits and do not pull automatically.
 
 ### 1. Mode Selection, Optional Checks & Run Manifest (Always Ask First)
 
@@ -295,8 +298,15 @@ Run [audit-system.ps1](./scripts/audit-system.ps1) and
 ### Step 2B: Create & Approve the Machine-Specific Cleanup Plan
 
 Immediately after the read-only audits (`audit_system` + `audit_extended`):
-1. Assign a **0–100 health score** and record `metrics.before` (`free_ram_mb`,
+1. Assign a **0–100 heuristic health score** and record `metrics.before` (`free_ram_mb`,
    `c_free_gb`, `health_score`) in the run manifest.
+   - *Scoring rubric (start at 100, deduct points consistently before & after):*
+     `C:` free-space headroom (< 15–20% free), stale `%TEMP%`/cache buildup,
+     heavy startup/Run-key & bloat task clutter, active PUP/OEM/telemetry hogs,
+     and errored PnP devices or Event Log boot errors.
+   - *Scope:* Treat the health score strictly as an **internal, relative
+     before/after heuristic** for the same machine — **not** an objective
+     Windows health benchmark.
 2. Write a clear, machine-specific cleanup plan to `plan.plan_file`
    (`runs/<target>_<run_id>_plan.md`) and populate `plan.switches`,
    `plan.targets`, and `plan.keep` in the JSON manifest:
@@ -331,15 +341,20 @@ Before modifying any services, browser policies, startup entries, or running cle
 - **Chromium browsers:** Copies `Bookmarks`, `Bookmarks.bak`, `Preferences`,
   `Secure Preferences`, and `Local State`, and automatically exports a
   ready-to-import UTF-8 **`bookmarks_import.html`** (Netscape Bookmark format)
-  for every profile.
+  for every profile. **`Login Data` (saved passwords) is never copied** — even
+  when `-IncludeCredentials` is set.
 - **Firefox / Gecko browsers:** Copies `places.sqlite`, `favicons.sqlite`,
   `prefs.js`, `user.js`, and the latest `bookmarkbackups\` file.
-  Authentication-related files (`key4.db`, `logins.json`) are **excluded by
-  default** — only pass `-IncludeCredentials` when explicitly needed.
+  Authentication files (`key4.db`, `logins.json`) are **excluded by default**.
+  Passing `-IncludeCredentials` opts into copying those Gecko credential files
+  into the backup folder — treat that backup as **highly sensitive** (it grants
+  access to stored logins if the user has no Primary Password set) and do **not**
+  use `-IncludeCredentials` unless explicitly requested.
 - **Security & retention:** `backup-browsers.ps1` restricts backup folder ACLs
-  to the current user, `SYSTEM`, and `Administrators`. Treat backups (especially
-  when `-IncludeCredentials` is used) as sensitive and delete the
-  `BrowserBackup_*` folder once the post-cleanup browser check passes (see Step 5).
+  to the current user, `SYSTEM`, and `Administrators`. Treat every
+  `BrowserBackup_*` folder (especially when `-IncludeCredentials` was used for
+  Gecko browsers) as sensitive and delete it once the post-cleanup browser check
+  passes (see Step 5).
 - Skips all cache folders so it finishes in seconds even on a slow HDD.
 
 ---
@@ -443,7 +458,9 @@ asks to migrate browsers, using [migrate-browser.ps1](./scripts/migrate-browser.
 ## Step 5: Verify & Close Out
 
 1. Re-run a quick check of free RAM, free `C:` space, top 10 processes, and remaining flagged services/tasks to verify before/after gains.
-2. Record the final `metrics.after` values (`free_ram_mb`, `c_free_gb`, `health_score`), mark `verify_health = "done"` (only if all required verifications passed), and set `status = "completed"` in the active run manifest under `./runs/`.
+2. Record the final `metrics.after` values (`free_ram_mb`, `c_free_gb`, `health_score`), mark `verify_health = "done"` **only if all required verifications passed**, and enforce completion semantics on the manifest:
+   - Set `status = "completed"` **only** when every non-skipped step is `done` and zero steps are `failed`, `interrupted`, or unresolved `in_progress`.
+   - If any cleanup or verification step is `failed` or `interrupted`, keep `status = "failed"` (or `"in_progress"` while actively remediating) and list the unresolved step(s) in `notes` and in the report.
 3. **Generate the HTML summary report:** Run [generate-report.ps1](./scripts/generate-report.ps1) against the completed manifest (or render the same standalone HTML report directly on Linux/macOS). When `-OutPath` is omitted, it saves to a collision-safe path under:
    - **Windows:** `[Environment]::GetFolderPath('MyDocuments')\windows-debloat-reports\<manifest_basename>_report.html`
    - **Linux / macOS:** `~/Documents/windows-debloat-reports/<manifest_basename>_report.html`
