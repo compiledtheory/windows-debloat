@@ -12,7 +12,9 @@ Built for constrained hardware (dual-core CPUs, 4 GB RAM, 5400 RPM mechanical HD
 - **100% disk diagnostics:** Uses locale-independent WMI performance classes (works on non-English Windows) to identify live per-process disk I/O, pagefile pressure, Defender scan/signature state, and SMART/Event Log disk errors.
 - **Pre-cleanup snapshots:** Saves a Windows System Restore Point (when enabled), exports original service startup types, `Run` keys, `MachineUuid`, and Windows Defender scan preferences to JSON, and backs up browser bookmarks/preferences (plus ready-to-import UTF-8 `bookmarks_import.html` exports for Chromium browsers).
 - **Tiered, opt-in cleanup:** Distinguishes universally beneficial cleanups (PUPs/scareware, telemetry/`DiagTrack`, Delivery Optimization P2P, temp caches) from workload/hardware-dependent opt-ins (`SysMain` auto-disabled only on rotational HDDs or via `-DisableSysMain`; `WSearch`; OneDrive auto-start; UI animations). Throttles Defender background scans (15% CPU, idle-only) with read-back verification and a `-RestoreDefenderDefaults` switch while keeping real-time protection ON.
-- **Resumable, tamper-checked runs & HTML report:** Stores per-machine progress and the approved cleanup plan in git-ignored `runs/*.json` manifests using atomic writes, per-step success/failure/interrupted tracking, SHA-256 plan integrity verification, and hostname + BIOS UUID guards to prevent resuming against the wrong PC — then generates a standalone Before/After HTML report (`runs/*_report.html`) at the end.
+- **Resumable, tamper-checked runs & HTML report:** Checks for repo updates pre-run (when installed as a git clone), stores per-machine progress and the approved cleanup plan in git-ignored `runs/*.json` manifests using atomic writes, per-step success/failure/interrupted tracking, SHA-256 plan integrity verification, and hostname + BIOS UUID guards to prevent resuming against the wrong PC — then generates a standalone Before/After HTML report in `Documents\windows-debloat-reports\` (with collision-safe naming; `-OutPath` to override).
+- **Hardened exclusions:** `cleanup-bloat.ps1` normalizes `-Exclude` (including comma-joined strings from `powershell.exe -File`) and `-ExcludeFile`, performs segment/exact matching (no accidental substring matches), snapshots excluded UWP apps/services/apps before cleanup, and fails with a non-zero exit code if any excluded item is missing or disabled afterward.
+- **Optional browser migration (`migrate-browser.ps1`):** Opt-in workflow to install **Brave** (with optional debloat policies), **LibreWolf**, or **Firefox** via `winget`, guide native password CSV + bookmark HTML migration (never bypassing browser encryption), and remove the old browser only after explicit `-ConfirmMigrationComplete`.
 
 ## Safety Boundaries (What It Preserves)
 
@@ -37,10 +39,12 @@ Built for constrained hardware (dual-core CPUs, 4 GB RAM, 5400 RPM mechanical HD
 | `scripts/diagnose-disk.ps1` | Read-only live disk I/O, pagefile, Defender, and SMART/Event Log diagnostic |
 | `scripts/backup-state.ps1` | Creates a System Restore Point and exports services, `Run` keys, `MachineUuid`, and Defender preferences to JSON |
 | `scripts/backup-browsers.ps1` | Auto-detects Chromium/Gecko browsers, backs up profiles (skipping caches), and exports `bookmarks_import.html` |
-| `scripts/cleanup-bloat.ps1` | Parameterized cleanup (`-Tier1PUPs`, `-Tier2OEM`, `-Tier3UWPAndTelemetry`, `-ThrottleDefenderAndHDD`, `-RestoreDefenderDefaults`, `-DisableSysMain`, `-DisableOneDriveStartup`, `-DisableWSearch`, `-OptimizeVisualFX`, `-CleanUpdateCache`, `-ClearTemp`, `-Exclude`, `-DryRun`) |
+| `scripts/cleanup-bloat.ps1` | Parameterized cleanup (`-Tier1PUPs`, `-Tier2OEM`, `-Tier3UWPAndTelemetry`, `-ThrottleDefenderAndHDD`, `-RestoreDefenderDefaults`, `-DisableSysMain`, `-DisableOneDriveStartup`, `-DisableWSearch`, `-OptimizeVisualFX`, `-CleanUpdateCache`, `-ClearTemp`, `-Exclude`, `-ExcludeFile`, `-DryRun`) with normalized exclusions and independent pre/post verification |
+| `scripts/migrate-browser.ps1` | Optional opt-in browser installer (`Brave`, `LibreWolf`, `Firefox`), optional Brave debloat policies, guided native password/bookmark migration, and `-ConfirmMigrationComplete`-gated old-browser removal |
 | `scripts/manage-manifest.ps1` | Atomic run manifest manager (`list`, `new`, `show`, `update`, `verify`, `resume`) with per-step states, interrupted-step detection, SHA-256 plan integrity checks, and hostname + BIOS UUID machine guards |
-| `scripts/generate-report.ps1` | Generates a standalone, printable Before/After HTML summary report (`runs/*_report.html`) from a run manifest |
+| `scripts/generate-report.ps1` | Generates a standalone, printable Before/After HTML summary report (`Documents\windows-debloat-reports\*_report.html`, collision-safe; `-OutPath` override) from a run manifest |
 | `scripts/run-remote-ps1.sh` | Runs any `.ps1` over an SSH ControlMaster socket (uses `-EncodedCommand` when small, or uploads/executes/deletes via `%USERPROFILE%`) |
+| `tests/run-tests.ps1` | Modular, non-destructive test runner supporting `-Filter <name>` across `*.tests.ps1` modules (`syntax`, `exclusions`, `manifest`, `report`, `migrate-browser`, `integration`) |
 
 ## Usage
 
@@ -78,3 +82,10 @@ Clone into your global or workspace skills directory (for example `~/.gemini/con
    ```bash
    ssh -O exit -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
    ```
+
+### Running Tests
+The test suite is modular and non-destructive (checks AST syntax, approved PowerShell verbs, exclusion normalization/verification, manifest atomicity, report naming, browser-removal safety gate, and `-File -DryRun` integration when elevated):
+```powershell
+.\tests\run-tests.ps1
+.\tests\run-tests.ps1 -Filter exclusions
+```
