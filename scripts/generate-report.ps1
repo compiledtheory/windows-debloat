@@ -424,26 +424,17 @@ if ($ap) {
     $groups = @($ap.findings) | Group-Object -Property category
     $grpSb = New-Object Text.StringBuilder
     if ($groups.Count -eq 0) {
-        [void]$grpSb.AppendLine('<div class="card"><div class="empty">No issues flagged during this read-only audit.</div></div>')
+        [void]$grpSb.AppendLine('<div class="card"><div class="empty">No issues flagged.</div></div>')
     } else {
         foreach ($g in $groups) {
-            [void]$grpSb.AppendLine("<div class=`"finding-group`"><div class=`"group-title`">$(Esc $g.Name) <span class=`"chip`">$(@($g.Group).Count)</span></div>")
+            [void]$grpSb.AppendLine("  <h2>$(Esc $g.Name) <span>$(@($g.Group).Count)</span></h2>")
+            [void]$grpSb.AppendLine('  <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;"><table class="mini"><thead><tr><th>Severity</th><th>Finding</th><th>Type</th><th>Evidence</th><th>Recommendation</th></tr></thead><tbody>')
             foreach ($fi in $g.Group) {
-                $sevKey = switch ($fi.severity) { 'high' { 'high' } 'medium' { 'medium' } default { 'low' } }
-                [void]$grpSb.AppendLine(@"
-    <div class="finding sev-$sevKey">
-      <div class="finding-head">
-        <span class="sev-pill sev-pill-$sevKey">$(Esc $fi.severity.ToUpper())</span>
-        <span class="finding-title">$(Esc $fi.title)</span>
-      </div>
-      <div class="finding-meta">
-        <div><span class="meta-label">Evidence</span><p>$(Esc $fi.evidence)</p></div>
-        <div><span class="meta-label">Recommendation</span><p>$(Esc $fi.recommendation)</p></div>
-      </div>
-    </div>
-"@)
+                $sc = switch ($fi.severity) { 'high' { 'fail' } 'medium' { 'warn' } default { 'muted' } }
+                $tempTxt = if ($fi.temporal) { [string]$fi.temporal } else { 'current' }
+                [void]$grpSb.AppendLine("<tr><td><span class=`"$sc`" style=`"font-weight:600;`">$(Esc $fi.severity.ToUpper())</span></td><td><strong>$(Esc $fi.title)</strong></td><td class=`"muted`">$(Esc $tempTxt)</td><td class=`"muted`">$(Esc $fi.evidence)</td><td>$(Esc $fi.recommendation)</td></tr>")
             }
-            [void]$grpSb.AppendLine('</div>')
+            [void]$grpSb.AppendLine('</tbody></table></div>')
         }
     }
 
@@ -463,14 +454,7 @@ if ($ap) {
     }
 
     $auditFindingsSection = @"
-  <h2>Findings</h2>
 $($grpSb.ToString())
-  <h2>Posture Summary</h2>
-  <div class="grid-3">
-    <div class="card"><div class="card-head"><h3>Hardware Bottlenecks</h3><span class="chip">$bnCount</span></div><ul class="clean">$bnHtml</ul></div>
-    <div class="card"><div class="card-head"><h3>Warnings</h3><span class="chip">$warnCount</span></div><ul class="clean">$warnHtml</ul></div>
-    <div class="card"><div class="card-head"><h3>Failed Checks</h3><span class="chip">$failCount</span></div><ul class="clean">$failHtml</ul></div>
-  </div>
   <h2>Diagnostic Checks</h2>
   <div class="steps">
 $($apStepPills.ToString())
@@ -760,20 +744,18 @@ $html = @"
   </header>
 
   $(if ($ap) {
-      $ovFindings = if (@($ap.findings).Count -gt 0) {
-          (@($ap.findings) | Select-Object -First 6 | ForEach-Object {
-              $sk = switch ($_.severity) { 'high' { 'high' } 'medium' { 'medium' } default { 'low' } }
-              "<li><span class=`"sev-pill sev-pill-$sk`">$(Esc $_.severity.ToUpper())</span><span><strong>$(Esc $_.title)</strong><br><span class=`"muted`" style=`"font-size:0.78rem;`">$(Esc $_.evidence)</span></span></li>"
+      $ovFindingsRows = if (@($ap.findings).Count -gt 0) {
+          (@($ap.findings) | Select-Object -First 8 | ForEach-Object {
+              $sc = switch ($_.severity) { 'high' { 'fail' } 'medium' { 'warn' } default { 'muted' } }
+              "<tr><td><span class=`"$sc`" style=`"font-weight:600;`">$(Esc $_.severity.ToUpper())</span></td><td><strong>$(Esc $_.title)</strong></td><td class=`"muted`">$(Esc $_.category)</td></tr>"
           }) -join "`n"
-      } else { '<li class="muted">No issues flagged.</li>' }
-      $ovCpu = if ($hm) { "$($hm.idle_cpu.avg_cpu_pct)%" } else { 'N/A' }
-      $ovRam = if ($hm) { "$($hm.memory.commit_pct)%" } else { 'N/A' }
-      $ovBoot = if ($hm -and $hm.boot -and $null -ne $hm.boot.latest_boot_s) { "$($hm.boot.latest_boot_s)s" } else { 'N/A' }
-      $ovCrashes = if ($hm) { "$($hm.reliability.application_crashes)" } else { 'N/A' }
+      } else { '<tr><td colspan="3" class="muted">No issues flagged.</td></tr>' }
+      $ovCpu = if ($hm) { "$($hm.idle_cpu.avg_cpu_pct)% avg / $($hm.idle_cpu.peak_cpu_pct)% peak" } else { 'N/A' }
+      $ovRam = if ($hm) { "$($hm.memory.commit_pct)% ($($hm.memory.available_mb) MB free)" } else { 'N/A' }
+      $ovBoot = if ($hm -and $hm.boot -and $null -ne $hm.boot.latest_boot_s) { "$($hm.boot.latest_boot_s)s (main $($hm.boot.main_path_s)s)" } else { 'N/A' }
+      $ovCrashes = if ($hm) { "$($hm.reliability.application_crashes) in $($hm.reliability.days_back)d" } else { 'N/A' }
       $ovBat = if ($hm -and $hm.battery -and $hm.battery.present) { "$($hm.battery.charge_pct)% ($($hm.battery.status))" } else { 'AC / Desktop' }
       $ovDiskPct = [math]::Min(100, [math]::Max(0, 100 - [double]$ap.c_free_pct))
-      $ovRamBar = if ($hm) { [math]::Min(100, [math]::Max(0, [double]$hm.memory.commit_pct)) } else { 0 }
-      $ovCpuBar = if ($hm) { [math]::Min(100, [math]::Max(0, [double]$hm.idle_cpu.avg_cpu_pct)) } else { 0 }
       @"
   <div class="tabs">
     <input class="tab-radio" type="radio" name="tab" id="tab-overview" checked>
@@ -790,21 +772,30 @@ $html = @"
       <section class="kpis">
 $kpisHtml
       </section>
-      $auditOnlyBanner
       <div class="ov-grid">
-        <div class="card">
-          <div class="card-head"><h3>Key Findings</h3><span class="chip">$(@($ap.findings).Count) total</span></div>
-          <ul class="ov-list">$ovFindings</ul>
+        <div>
+          <h2>Key Findings <span>$(@($ap.findings).Count) total</span></h2>
+          <div class="card" style="padding:0;overflow:hidden;">
+            <table class="mini">
+              <thead><tr><th>Severity</th><th>Finding</th><th>Category</th></tr></thead>
+              <tbody>$ovFindingsRows</tbody>
+            </table>
+          </div>
         </div>
-        <div class="card">
-          <div class="card-head"><h3>Quick Health</h3><span class="chip">Baseline</span></div>
-          <div class="bar-wrap"><div class="bar-head"><span>Disk C: Used</span><strong>$([math]::Round($ovDiskPct,1))% ($(Esc $ap.c_free_gb) GB free)</strong></div><div class="bar"><div class="bar-fill $(if($ap.c_free_pct -lt 15){'bar-warn'}else{'bar-ok'})" style="width:${ovDiskPct}%"></div></div></div>
-          <div class="bar-wrap"><div class="bar-head"><span>Memory Commit</span><strong>$ovRam</strong></div><div class="bar"><div class="bar-fill $(if($ovRamBar -ge 85){'bar-fail'}elseif($ovRamBar -ge 65){'bar-warn'}else{'bar-ok'})" style="width:${ovRamBar}%"></div></div></div>
-          <div class="bar-wrap"><div class="bar-head"><span>Idle CPU Avg</span><strong>$ovCpu</strong></div><div class="bar"><div class="bar-fill $(if($ovCpuBar -ge 30){'bar-fail'}elseif($ovCpuBar -ge 15){'bar-warn'}else{'bar-ok'})" style="width:${ovCpuBar}%"></div></div></div>
-          <div class="metrics-row" style="grid-template-columns:repeat(3,minmax(0,1fr));">
-            <div class="mr"><span>Boot Time</span><strong>$ovBoot</strong></div>
-            <div class="mr"><span>App Crashes</span><strong>$ovCrashes</strong></div>
-            <div class="mr"><span>Battery</span><strong>$ovBat</strong></div>
+        <div>
+          <h2>System Snapshot <span>Baseline</span></h2>
+          <div class="card" style="padding:0;overflow:hidden;">
+            <table class="mini">
+              <thead><tr><th>Metric</th><th class="num">Value</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Disk C: Used</strong></td><td class="num">$([math]::Round($ovDiskPct,1))% ($(Esc $ap.c_free_gb) GB free)</td></tr>
+                <tr><td><strong>Memory Commit</strong></td><td class="num">$ovRam</td></tr>
+                <tr><td><strong>Idle CPU</strong></td><td class="num">$ovCpu</td></tr>
+                <tr><td><strong>Boot Time</strong></td><td class="num">$ovBoot</td></tr>
+                <tr><td><strong>App Crashes</strong></td><td class="num">$ovCrashes</td></tr>
+                <tr><td><strong>Battery</strong></td><td class="num">$ovBat</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
