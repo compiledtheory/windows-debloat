@@ -107,10 +107,9 @@ the next `pending` step using the saved `plan.switches`, `plan.targets`, and
 2. **Protect constrained hardware:** Never run recursive `C:\` scans, never query
    `Win32_Product` (triggers MSI repair storms), never trigger full antivirus
    scans, and avoid `winget list` if its source index sync stalls on a slow HDD.
-3. **Never touch:** Personal files, browser profiles/bookmarks, hardware drivers
-   (audio, touchpad, graphics, Wi-Fi/BT/camera), Windows Defender real-time
-   protection, Windows Update core, or essential Store apps (Store, Calculator,
-   Photos, Paint, Snipping Tool, Camera, Sticky Notes, Language Packs, codecs).
+3. **Safety boundaries:**
+   - **Never touch:** Windows Defender real-time protection, Windows Update core, browser profiles/bookmarks/passwords, OneDrive files, or essential Store apps (Store, Calculator, Photos, Paint, Snipping Tool, Camera, Sticky Notes, Language Packs, codecs).
+   - **Never touch during standard cleanup (opt-in with explicit approval only):** Personal files (only surface large files in `audit-disk-space.ps1` and delete only if explicitly approved) and hardware drivers (never uninstall working drivers; only install official Microsoft Update drivers via `update-drivers.ps1` or remove confirmed errored ghost devices when explicitly approved).
 4. **Prevent SSH hangs:**
    - Do **not** pipe scripts to `powershell -Command -` over Windows OpenSSH
      (can hang waiting for stdin EOF). Use UTF-16LE Base64 `-EncodedCommand`

@@ -14,12 +14,13 @@ Built for constrained hardware (dual-core CPUs, 4 GB RAM, 5400 RPM mechanical HD
 - **Tiered, opt-in cleanup:** Removes common PUPs/scareware, OEM bloat (e.g. Lenovo Vantage/Companion, CyberLink, HP Smart), unused Microsoft Store apps (Phone Link, Cortana, Bing, Xbox, etc.), and telemetry tasks; throttles Defender background scans (15% CPU, idle-only) without disabling real-time protection; optionally disables `SysMain`, `DiagTrack`, `WSearch`, OneDrive auto-start, and UI animations.
 - **Resumable runs:** Stores per-machine progress and the approved cleanup plan in git-ignored `runs/*.json` manifests so sessions can resume cleanly after reboots.
 
-## What It Does Not Touch
+## Safety Boundaries (What It Preserves)
 
-- Personal files, browser history/passwords/bookmarks, and OneDrive files
-- Hardware drivers (audio, touchpad, graphics, Wi-Fi/Bluetooth, camera)
-- Windows Defender real-time protection and core Windows Update functionality
-- Essential Store apps (Microsoft Store, Calculator, Photos, Paint, Snipping Tool, Camera, Sticky Notes, Language Packs, media codecs)
+- **Never touched:** Windows Defender real-time protection, core Windows Update functionality, browser passwords/history/bookmarks, OneDrive cloud/local files, and essential Store apps (Microsoft Store, Calculator, Photos, Paint, Snipping Tool, Camera, Sticky Notes, Language Packs, media codecs).
+- **Never touched by default cleanup (`cleanup-bloat.ps1`):** Personal files (Documents, Desktop, Downloads, Videos, Pictures), installed games/mods, and working hardware drivers (audio, touchpad, graphics, Wi-Fi/Bluetooth, camera).
+- **Opt-in with explicit approval only:**
+  - **Disk-space cleanup:** `audit-disk-space.ps1` is strictly read-only; caches, stalled Steam/game downloads, old app versions, or large user files are only removed if you explicitly approve each item.
+  - **Driver updates:** `audit-drivers.ps1` is strictly read-only; `update-drivers.ps1` only installs official Windows/Microsoft Update drivers (with an AC-power guard for `-IncludeFirmware`) when explicitly run, and never uninstalls working hardware drivers.
 
 *Note: Legacy InstallShield wrappers occasionally ignore silent flags over non-interactive SSH; all uninstallers run with a timeout guard and flag anything that requires a manual click in Settings → Apps.*
 
