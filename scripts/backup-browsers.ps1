@@ -14,7 +14,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$BackupRoot = ([Environment]::GetFolderPath('Desktop'))
+    [string]$BackupRoot = ([Environment]::GetFolderPath('Desktop')),
+    [switch]$IncludeCredentials
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -24,6 +25,13 @@ Add-Type -AssemblyName System.Web
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $destRoot = Join-Path $BackupRoot "BrowserBackup_$stamp"
 $backedUpCount = 0
+
+function Protect-BackupDir($Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    # Restrict access to current user, SYSTEM, and local Administrators
+    $userSid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
+    & icacls.exe $Path /inheritance:r /grant:r "*${userSid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+}
 
 function Convert-ChromeTsToUnix($chromeTs) {
     if (-not $chromeTs) { return 0 }
@@ -142,7 +150,11 @@ $geckoBrowsers = @(
     @{ Name='Waterfox';  Path="$env:APPDATA\Waterfox\Profiles" }
 )
 
-$geckoFiles = @('places.sqlite','favicons.sqlite','prefs.js','user.js','key4.db','logins.json')
+$geckoFiles = @('places.sqlite','favicons.sqlite','prefs.js','user.js')
+if ($IncludeCredentials) {
+    # Authentication-related files are opt-in only
+    $geckoFiles += @('key4.db','logins.json')
+}
 
 foreach ($g in $geckoBrowsers) {
     if (-not (Test-Path $g.Path)) { continue }
@@ -169,5 +181,8 @@ foreach ($g in $geckoBrowsers) {
 if ($backedUpCount -eq 0) {
     Write-Output "No browser profiles found to back up."
 } else {
-    Write-Output ("`n=== BROWSER_BACKUP_DONE: {0} profile(s) saved to {1} ===" -f $backedUpCount, $destRoot)
+    Protect-BackupDir $destRoot
+    $credNote = if ($IncludeCredentials) { ' (INCLUDES credentials - delete promptly after verification!)' } else { ' (credentials excluded)' }
+    Write-Output ("`n=== BROWSER_BACKUP_DONE: {0} profile(s) saved to {1}{2} ===" -f $backedUpCount, $destRoot, $credNote)
+    Write-Output "Access restricted to current user, SYSTEM, and Administrators. Delete this folder once verified."
 }

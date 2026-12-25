@@ -110,8 +110,11 @@ so a run cannot accidentally be resumed against the wrong PC):
 **When resuming an existing run:** Run `manage-manifest.ps1 -Action resume` (passing
 `-Hostname` / `-MachineUuid` in Remote Mode). This verifies that the target PC
 matches `machine_id`, checks `plan.plan_sha256` to confirm the approved plan has
-not been modified, flags any stale `in_progress` steps as `interrupted` for
-idempotent re-verification, and skips already-`done` steps.
+not drifted from its stored hash, flags any stale `in_progress` steps as
+`interrupted` for idempotent re-verification, and skips already-`done` steps.
+*(Note: SHA-256 verification detects accidental or partial edits relative to the
+stored hash; it does not protect against an attacker who can modify both the
+plan file and the manifest JSON.)*
 
 ## Core Safety Rules
 
@@ -140,12 +143,14 @@ idempotent re-verification, and skips already-`done` steps.
 If the target Windows PC does not have OpenSSH Server installed yet, run one of
 the options below in an **elevated PowerShell** window on the target PC.
 
-> [!WARNING]
+> [!NOTE]
 > **Third-party antivirus / firewall suites (Avast, AVG, McAfee, Norton, Kaspersky, Bitdefender)**
-> frequently block `Invoke-WebRequest`, `msiexec`, `sshd.exe`, or inbound TCP port 22
-> with their own firewall—even when Windows Firewall allows port 22.
-> **Pause/disable their shields (or uninstall the 3rd-party AV first)** before
-> installing OpenSSH or connecting over SSH.
+> may block a specific step — such as downloading the MSI, running `msiexec`,
+> launching `sshd.exe`, or accepting inbound TCP port 22 on their own firewall.
+> **Do not broadly disable antivirus shields.** Instead, identify which step is
+> blocked and add a narrowly scoped exception (for `sshd.exe`, the OpenSSH MSI,
+> or inbound TCP port 22 on your **Private/LAN** network profile only), then
+> remove that exception when maintenance is done.
 
 ### Option A — Built-in Windows Capability (Preferred when Windows Update works)
 
@@ -153,14 +158,14 @@ the options below in an **elevated PowerShell** window on the target PC.
 # Install OpenSSH Server
 Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
 
-# Start sshd and set startup type (use Manual for one-off maintenance)
+# Start sshd (use Manual for one-off maintenance; switch to Automatic only if you want persistent SSH)
 Start-Service sshd
-Set-Service -Name sshd -StartupType Automatic
+Set-Service -Name sshd -StartupType Manual
 
-# Verify or create inbound TCP port 22 firewall rule
+# Verify or create inbound TCP port 22 firewall rule (scoped to Private/LAN profile)
 if (!(Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction SilentlyContinue)) {
     New-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -DisplayName "OpenSSH Server (sshd)" `
-        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22
+        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -Profile Private
 }
 ```
 
@@ -174,43 +179,71 @@ Invoke-WebRequest -Uri "https://github.com/PowerShell/Win32-OpenSSH/releases/dow
 # Install silently and wait
 Start-Process msiexec.exe -ArgumentList "/i `"$env:TEMP\OpenSSH-Win64.msi`" /quiet /norestart" -Wait
 
-# Start sshd and allow TCP port 22 through Windows Firewall
+# Start sshd (Manual for one-off maintenance; use Automatic only for persistent SSH)
 Start-Service sshd
-Set-Service -Name sshd -StartupType Automatic
+Set-Service -Name sshd -StartupType Manual
 if (!(Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction SilentlyContinue)) {
     New-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -DisplayName "OpenSSH Server (sshd)" `
-        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22
+        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -Profile Private
 }
 ```
 
 ### Get Connection Info & Set a Temporary Password (If Account Has No Password)
 
-Windows OpenSSH blocks blank-password logins by default. If the user account has
-no password, set a temporary one and check the IP + username:
+Windows OpenSSH blocks blank-password logins by default. Prefer SSH key auth; if
+you must set a temporary password, read it interactively as a `SecureString` so
+it is **not** exposed in command arguments or shell history:
 
 ```powershell
 # Check IP address and exact username
 ipconfig
 whoami
 
-# Set a temporary password (if account currently has no password)
-net user "<username>" "<temp-password>"
+# Set a temporary password securely (no plaintext in command history)
+$pw = Read-Host -Prompt "Temporary SSH password" -AsSecureString
+Set-LocalUser -Name (Get-LocalUser -Name $env:USERNAME).Name -Password $pw
+Remove-Variable pw
 ```
 
 ---
 
 ## Step 1: Connect Over Plain SSH (Remote Mode Only — Skip in Local Mode)
 
-If password auth is required, have the user open a reusable SSH ControlMaster
-socket in their local terminal (so credentials are never pasted in chat):
+First, **auto-detect the local controller OS** (from environment context or by
+checking `uname -s` / `$env:OS`) and give the user **only** the matching
+connection instructions so credentials are never pasted in chat:
 
-```bash
-ssh -MNf -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
-```
+- **Linux / macOS controller:**
+  Windows OpenSSH accepts multiplexed sessions over a Unix-domain `ControlMaster`
+  socket. Ask the user to open it once in their local terminal:
+  ```bash
+  ssh -MNf -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
+  ```
+  Then execute any script in `scripts/` through
+  [run-remote-ps1.sh](./scripts/run-remote-ps1.sh):
+  ```bash
+  ./scripts/run-remote-ps1.sh <user>@<host> ./scripts/audit-system.ps1
+  ```
 
-Use [run-remote-ps1.sh](./scripts/run-remote-ps1.sh) to execute any script in
-`scripts/` over that socket, or run the `.ps1` scripts directly on the Windows
-machine as Administrator.
+- **Windows controller:**
+  Windows OpenSSH does **not** support `ControlMaster` Unix-domain sockets
+  (`-MNf -o ControlPath=...`). Instead, use **SSH key authentication**
+  (recommended so commands run non-interactively without pasting passwords):
+  ```powershell
+  # Generate a key if you don't already have one
+  if (!(Test-Path "$env:USERPROFILE\.ssh\id_ed25519.pub")) {
+      ssh-keygen -t ed25519 -N '""' -f "$env:USERPROFILE\.ssh\id_ed25519"
+  }
+  # Copy your public key to the target Windows PC (replace <user>@<host>)
+  $pub = Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub"
+  ssh <user>@<host> "powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path C:\ProgramData\ssh | Out-Null; Add-Content -Path C:\ProgramData\ssh\administrators_authorized_keys -Value '$pub'; icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant 'SYSTEM:(F)' /grant 'Administrators:(F)'\""
+  ```
+  Once key auth is active, run scripts directly via `scp` + `ssh`:
+  ```powershell
+  scp .\scripts\audit-system.ps1 <user>@<host>:ag_tmp.ps1
+  ssh <user>@<host> "powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\ag_tmp.ps1 & del /f /q %USERPROFILE%\ag_tmp.ps1"
+  ```
+  *(Alternatively, if the user is on the target PC itself, switch to **Local Mode** and run the scripts directly in elevated PowerShell.)*
 
 ---
 
@@ -278,7 +311,13 @@ Before modifying any services, browser policies, startup entries, or running cle
   ready-to-import UTF-8 **`bookmarks_import.html`** (Netscape Bookmark format)
   for every profile.
 - **Firefox / Gecko browsers:** Copies `places.sqlite`, `favicons.sqlite`,
-  `prefs.js`, `key4.db`, `logins.json`, and the latest `bookmarkbackups\` file.
+  `prefs.js`, `user.js`, and the latest `bookmarkbackups\` file.
+  Authentication-related files (`key4.db`, `logins.json`) are **excluded by
+  default** — only pass `-IncludeCredentials` when explicitly needed.
+- **Security & retention:** `backup-browsers.ps1` restricts backup folder ACLs
+  to the current user, `SYSTEM`, and `Administrators`. Treat backups (especially
+  when `-IncludeCredentials` is used) as sensitive and delete the
+  `BrowserBackup_*` folder once the post-cleanup browser check passes (see Step 5).
 - Skips all cache folders so it finishes in seconds even on a slow HDD.
 
 ---
@@ -310,11 +349,12 @@ desired, then with the user-approved switches (pass `-Exclude` for any items in
 3. **Generate the HTML summary report:** Run [generate-report.ps1](./scripts/generate-report.ps1) against the completed manifest (or render the same standalone HTML report directly on Linux/macOS) to save `runs/<target>_<run_id>_report.html` showing Before/After KPI cards (Health Score, Free RAM, Free `C:` space), per-step execution states, approved targets & preserved items, and follow-up notes.
 4. Note any uninstallers that hit timeout (e.g. interactive Edge/Copilot/McAfee installers) for 1-click removal in *Settings → Apps*.
 5. Recommend a **reboot** so pending service deletions and Explorer/Feeds/Edge policies take full effect.
-6. *(Remote Mode only)* Close the local SSH control socket when done:
+6. **Delete temporary sensitive backups:** Once the user confirms browsers, bookmarks, and Windows are healthy after reboot, delete `Desktop\BrowserBackup_*` (especially if `-IncludeCredentials` was used) and optionally keep or delete `Desktop\SystemStateBackup_*.json` per user preference.
+7. *(Remote Mode on Linux/macOS only)* Close the local SSH control socket when done:
    ```bash
    ssh -O exit -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
    ```
-7. *(Remote Mode only — optional)* Target PC SSH teardown (run as Administrator on the target PC
+8. *(Remote Mode only — optional)* Target PC SSH teardown (run as Administrator on the target PC
    if SSH was only enabled for temporary maintenance):
    ```powershell
    # Clear temporary password back to blank (only if the account originally had no password)
