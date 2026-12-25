@@ -32,6 +32,7 @@ Built for constrained hardware (dual-core CPUs, 4 GB RAM, 5400 RPM mechanical HD
 | `scripts/audit-extended.ps1` | Read-only browser extension, proxy/`hosts`/DNS, disk-space, power/visual FX, and RAM/SSD upgrade check |
 | `scripts/audit-disk-space.ps1` | Optional read-only targeted scan of largest directories, game/browser/GPU caches, `hiberfil.sys`, and user files > 500 MB |
 | `scripts/audit-drivers.ps1` | Optional read-only check for errored/corrupted, unsigned, or outdated (> 3 yr) drivers and driver/BSOD event errors |
+| `scripts/update-drivers.ps1` | Universal Windows/Microsoft Update driver updater (runs via a short-lived local `SYSTEM` scheduled task so it works over SSH; AC-power guarded `-IncludeFirmware`, `-DryRun`, `-IncludePattern`/`-ExcludePattern`) |
 | `scripts/diagnose-disk.ps1` | Read-only live disk I/O, pagefile, Defender, and SMART/Event Log diagnostic |
 | `scripts/backup-state.ps1` | Creates a System Restore Point and exports services + `Run` keys to JSON |
 | `scripts/backup-browsers.ps1` | Auto-detects Chromium/Gecko browsers, backs up profiles (skipping caches), and exports `bookmarks_import.html` |
@@ -51,6 +52,8 @@ Clone into your global or workspace skills directory (for example `~/.gemini/con
 # Optional: targeted disk-space & driver health audits
 .\scripts\audit-disk-space.ps1
 .\scripts\audit-drivers.ps1
+# Optional: install pending Microsoft Update drivers (preview first; add -IncludeFirmware only on AC power)
+.\scripts\update-drivers.ps1 -DryRun -IncludeFirmware
 .\scripts\backup-state.ps1
 .\scripts\backup-browsers.ps1
 
