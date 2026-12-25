@@ -67,7 +67,7 @@ function Invoke-UninstallerWithTimeout($Name, $File, $Arguments, $Sec = $Timeout
 
 function Set-RegDWord($Path, $Name, $Value) {
     Invoke-Step "Set $Path\$Name = $Value" {
-        New-Item -Path $Path -Force | Out-Null
+        if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
         Set-ItemProperty -Path $Path -Name $Name -Type DWord -Value $Value
     }
 }
