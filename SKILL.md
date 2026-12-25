@@ -307,13 +307,14 @@ desired, then with the user-approved switches (pass `-Exclude` for any items in
 
 1. Re-run a quick check of free RAM, free `C:` space, top 10 processes, and remaining flagged services/tasks to verify before/after gains.
 2. Record the final `metrics.after` values (`free_ram_mb`, `c_free_gb`, `health_score`), mark `verify_health = "done"`, and set `status = "completed"` in the active run manifest under `./runs/`.
-3. Note any uninstallers that hit timeout (e.g. interactive Edge/Copilot installers) for 1-click removal in *Settings → Apps*.
-4. Recommend a **reboot** so pending service deletions and Explorer/Feeds/Edge policies take full effect.
-5. *(Remote Mode only)* Close the local SSH control socket when done:
+3. **Generate the HTML summary report:** Run [generate-report.ps1](./scripts/generate-report.ps1) against the completed manifest (or render the same standalone HTML report directly on Linux/macOS) to save `runs/<target>_<run_id>_report.html` showing Before/After KPI cards (Health Score, Free RAM, Free `C:` space), per-step execution states, approved targets & preserved items, and follow-up notes.
+4. Note any uninstallers that hit timeout (e.g. interactive Edge/Copilot/McAfee installers) for 1-click removal in *Settings → Apps*.
+5. Recommend a **reboot** so pending service deletions and Explorer/Feeds/Edge policies take full effect.
+6. *(Remote Mode only)* Close the local SSH control socket when done:
    ```bash
    ssh -O exit -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
    ```
-6. *(Remote Mode only — optional)* Target PC SSH teardown (run as Administrator on the target PC
+7. *(Remote Mode only — optional)* Target PC SSH teardown (run as Administrator on the target PC
    if SSH was only enabled for temporary maintenance):
    ```powershell
    # Clear temporary password back to blank (only if the account originally had no password)
