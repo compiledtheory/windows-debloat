@@ -14,9 +14,9 @@ A safe, read-first workflow for diagnosing and debloating Windows 10/11 machines
 **either directly on the current PC (Local Mode) or over plain SSH (Remote Mode)**,
 hardened for low-spec hardware (slow CPUs, 4 GB RAM, 5400 RPM mechanical HDDs).
 
-## Pre-Flight: Mode Selection & Run Manifest (Always Ask First)
+## Pre-Flight: Mode Selection, Optional Checks & Run Manifest (Always Ask First)
 
-Before running any script, **always check and ask the user two things**:
+Before running any script, **always check and ask the user three things**:
 
 1. **Check for existing runs in `./runs/`** (git-ignored):
    - If one or more manifests (`runs/<target>_<run_id>.json`) exist, show their
@@ -35,6 +35,19 @@ Before running any script, **always check and ask the user two things**:
    - **Remote Mode (SSH):** Connects to another Windows PC over plain SSH using
      a ControlMaster socket (`/tmp/ssh-win-audit.sock`) and
      [run-remote-ps1.sh](./scripts/run-remote-ps1.sh).
+3. **Ask whether to include optional analyses up front:**
+   - **Targeted Disk-Space Analysis (`audit-disk-space.ps1`):** Read-only scan
+     of the largest directories (`AppData`, `Program Files`, Steam `downloading`
+     / game libraries, old Roblox/game caches, NVIDIA `DXCache`, browser disk
+     caches, `hiberfil.sys`, Recycle Bin, Shadow Storage, and user files > 500 MB)
+     to identify safe ways to reclaim disk space.
+   - **Driver Health & Age Analysis (`audit-drivers.ps1`):** Read-only check for
+     errored/corrupted PnP devices (`ConfigManagerErrorCode != 0`), unsigned
+     drivers, outdated key hardware drivers (> 3 years old for GPU, Wi-Fi/Net,
+     Audio, Storage, Bluetooth), cached pending Windows Update drivers, and
+     recent driver/display/BSOD System Event Log errors.
+   - Mark `audit_disk_space` and/or `audit_drivers` as `skipped` in the manifest
+     if the user declines them.
 
 ### Run Manifest Schema (`runs/<target>_<run_id>.json`)
 
@@ -61,6 +74,8 @@ approved and which steps remain):
     "openssh_setup": "skipped",
     "audit_system": "done",
     "audit_extended": "done",
+    "audit_disk_space": "skipped",
+    "audit_drivers": "skipped",
     "diagnose_disk": "skipped",
     "create_plan": "pending",
     "backup_state": "pending",
@@ -200,6 +215,8 @@ Run [audit-system.ps1](./scripts/audit-system.ps1) and
 8. Background Apps global toggle, Taskbar Feeds/News & Interests, and removable UWP apps
 9. **Extended checks (`audit-extended.ps1`):** Browser extensions (all profiles across Chrome/Edge/Brave/Vivaldi/Opera/Firefox), WinINET proxy / `hosts` / DNS hygiene, targeted disk-space breakdown (`Windows.old`, `SoftwareDistribution\Download`, `hiberfil.sys`, `pagefile.sys`), active Power Plan & Visual FX settings, and RAM/SSD hardware upgrade readiness (`Win32_PhysicalMemory`, empty slots, DDR type/speed, bus type)
 10. **Optional 100% Disk Diagnostic (`diagnose-disk.ps1`):** If 100% disk/CPU usage is reported, run [diagnose-disk.ps1](./scripts/diagnose-disk.ps1) right here (still 100% read-only, locale-independent WMI counters) to inspect live per-process Disk Read/Write KB/s & IOPS, key disk-heavy services (`SysMain`, `WSearch`, `wuauserv`, `TrustedInstaller`, `DoSvc`, `DiagTrack`, `WinDefend`, `ClickToRunSvc`, `BITS`), Pagefile pressure, Defender scan/signature age, SMART reliability counters, and System Event Log `disk`/`storahci`/`atapi`/`Ntfs` errors. *(Can also be re-run after cleanup if disk stays pegged.)*
+11. **Optional Targeted Disk-Space Analysis (`audit-disk-space.ps1`):** If the user opted in during Pre-Flight (or if `C:` free space is tight), run [audit-disk-space.ps1](./scripts/audit-disk-space.ps1) (100% read-only, targeted directories only—never a blind recursive `C:\` scan) to surface the largest folders and safe space-reclamation candidates (`Steam\steamapps\downloading` stalled updates, old Roblox `Versions\version-*` & `rbx-storage`, NVIDIA `DXCache`, browser disk caches only, legacy game version folders, unused `Edge Beta`, `hiberfil.sys`, Recycle Bin, and large files > 500 MB). Include any user-approved space-reclamation items in the Step 2B cleanup plan and **never** delete game installs, mods, or personal files without explicit confirmation.
+12. **Optional Driver Health & Age Analysis (`audit-drivers.ps1`):** If the user opted in during Pre-Flight, run [audit-drivers.ps1](./scripts/audit-drivers.ps1) (100% read-only) to flag errored/corrupted PnP devices (`ConfigManagerErrorCode != 0`), unsigned drivers, outdated key hardware drivers (> 3 years old), cached pending Windows Update drivers, and recent driver/display/BSOD System Event Log errors. **Never** auto-uninstall or replace hardware drivers during cleanup—report findings and recommend official Windows Update Optional Updates or OEM/GPU vendor installers instead.
 
 **Flag for review:**
 - **PUPs / Scareware / Adware:** Restoro, CCleaner, Avast/AVG leftovers, McAfee WebAdvisor, Pokki/SweetLabs, Amazon 1Button, Candy Crush

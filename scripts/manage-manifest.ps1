@@ -85,6 +85,8 @@ switch ($Action) {
                 openssh_setup         = $sshState
                 audit_system          = 'pending'
                 audit_extended        = 'pending'
+                audit_disk_space      = 'pending'
+                audit_drivers         = 'pending'
                 diagnose_disk         = 'pending'
                 create_plan           = 'pending'
                 backup_state          = 'pending'
