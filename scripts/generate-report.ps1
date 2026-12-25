@@ -339,11 +339,10 @@ if ($hm) {
     }
 
     $healthMetricsSection = @"
-  <h2>System Health Metrics <span>Read-only snapshot &bull; $(Esc $snapDate)</span></h2>
+  <h2>System Health Metrics <span>$(Esc $snapDate)</span></h2>
   <div class="stack">
     <div class="card">
       <div class="card-head"><h3>Memory Pressure</h3><span class="chip">$(Esc $mem.commit_pct)% commit</span></div>
-      <div class="bar-wrap"><div class="bar-head"><span>RAM Used / Total</span><strong>$memUsedMb / $(Esc $mem.total_ram_mb) MB ($memUsedPct%)</strong></div><div class="bar"><div class="bar-fill bar-ok" style="width:${memUsedPct}%"></div></div></div>
       <div class="bar-wrap"><div class="bar-head"><span>Committed / Limit</span><strong>$(Esc $mem.committed_mb) / $(Esc $mem.commit_limit_mb) MB</strong></div><div class="bar"><div class="$commitBarCls" style="width:${commitPctNum}%"></div></div></div>
       <div class="metrics-row">
         <div class="mr"><span>Available RAM</span><strong>$(Esc $mem.available_mb) MB</strong></div>
@@ -377,10 +376,14 @@ $bootCardHtml
 
     <div class="card">
       <div class="card-head"><h3>Reliability</h3><span class="chip">Last $(Esc $rel.days_back) days</span></div>
-      <div class="h-bars">
-$($relBarsSb.ToString())
+      <div class="metrics-row metrics-6">
+        <div class="mr"><span>App Crashes</span><strong class="$(if($rel.application_crashes -gt 0){'warn'})">$(Esc $rel.application_crashes)</strong></div>
+        <div class="mr"><span>App Hangs</span><strong>$(Esc $rel.application_hangs)</strong></div>
+        <div class="mr"><span>OS Crashes</span><strong class="$(if($rel.windows_crashes -gt 0){'fail'})">$(Esc $rel.windows_crashes)</strong></div>
+        <div class="mr"><span>Unexpected Off</span><strong class="$(if($rel.unexpected_shutdowns -gt 0){'warn'})">$(Esc $rel.unexpected_shutdowns)</strong></div>
+        <div class="mr"><span>WHEA Errors</span><strong class="$(if($rel.hardware_errors_whea -gt 0){'fail'})">$(Esc $rel.hardware_errors_whea)</strong></div>
+        <div class="mr"><span>Critical Sys</span><strong class="$(if($rel.critical_sys_events -gt 0){'warn'})">$(Esc $rel.critical_sys_events)</strong></div>
       </div>
-      <div class="card-foot">Historical baseline context only &mdash; do not attribute to cleanup.</div>
     </div>
 
     <div class="card">
@@ -397,9 +400,7 @@ $badgeClass = if ($isAuditOnly) { 'pill-ok' } elseif ($m.status -eq 'completed')
 $subDate    = if ($ap -and $ap.timestamp) { try { ([datetime]$ap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { $ap.timestamp } } else { Get-Date -Format 'yyyy-MM-dd HH:mm' }
 $subLine    = if ($ap) { "$(Esc $ap.os_version) &bull; Audit-only &bull; $subDate" } elseif ($m) { "Mode: $(Esc $m.mode) &bull; Target: $(Esc $m.target) &bull; $subDate" } else { "Audit-only &bull; $subDate" }
 
-$auditOnlyBanner = if ($isAuditOnly) {
-    '<div class="notice"><strong>Read-Only Mode:</strong> No remediation, backups, uninstalls, service/registry changes, cache deletions, or repairs were performed.</div>'
-} else { '' }
+$auditOnlyBanner = ''
 
 $auditFindingsSection = ''
 if ($ap) {
@@ -420,7 +421,7 @@ if ($ap) {
       </div>
       <div class="finding-meta">
         <div><span class="meta-label">Evidence</span><p>$(Esc $fi.evidence)</p></div>
-        <div><span class="meta-label">Recommendation (not executed)</span><p>$(Esc $fi.recommendation)</p></div>
+        <div><span class="meta-label">Recommendation</span><p>$(Esc $fi.recommendation)</p></div>
       </div>
     </div>
 "@)
@@ -445,7 +446,7 @@ if ($ap) {
     }
 
     $auditFindingsSection = @"
-  <h2>Findings <span>Recommendations only &mdash; nothing executed</span></h2>
+  <h2>Findings</h2>
 $($grpSb.ToString())
   <h2>Posture Summary</h2>
   <div class="grid-3">
@@ -607,7 +608,8 @@ $html = @"
   #tab-perf:checked ~ #panel-perf,
   #tab-findings:checked ~ #panel-findings,
   #tab-checks:checked ~ #panel-checks { display:block; }
-  .ov-grid { display:grid; grid-template-columns:1.15fr 0.85fr; gap:14px; align-items:start; }
+  .ov-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
+  .ov-grid > .card, .grid-3 > .card, .cols > .card { display:flex; flex-direction:column; height:100%; }
   .ov-list { margin:0; padding:0; list-style:none; }
   .ov-list li { display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-bottom:1px solid var(--border); font-size:0.84rem; }
   .ov-list li:last-child { border-bottom:none; padding-bottom:0; }
@@ -615,7 +617,7 @@ $html = @"
   h2 span { color:var(--muted); font-size:0.75rem; text-transform:none; letter-spacing:0; font-weight:400; }
   .banner { margin:18px 0 0; padding:11px 16px; border-radius:10px; border:1px solid var(--border); background:var(--card); font-size:0.86rem; color:var(--muted); }
   .banner strong { color:var(--text); }
-  .kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; align-items:start; }
+  .kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; align-items:stretch; margin-bottom:14px; }
   .kpi { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px 18px; }
   .kpi .k { color:var(--muted); font-size:0.74rem; font-weight:500; }
   .kpi .v { font-size:1.45rem; font-weight:600; letter-spacing:-0.02em; margin:6px 0 2px; font-variant-numeric:tabular-nums; }
@@ -638,9 +640,9 @@ $html = @"
   .mr strong { display:block; margin-top:2px; font-size:0.95rem; font-weight:600; font-variant-numeric:tabular-nums; word-break:break-word; }
   .mr strong.warn { color:var(--warn); }
   .mr strong.fail { color:var(--fail); }
-  .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
-  .grid-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; align-items:start; }
-  .cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
+  .grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:stretch; }
+  .grid-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; align-items:stretch; }
+  .cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:stretch; }
   .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:18px 20px; }
   .card-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; }
   .card h3 { margin:0; font-size:0.88rem; font-weight:600; color:var(--text); }
