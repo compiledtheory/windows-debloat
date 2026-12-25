@@ -41,14 +41,8 @@ if [[ $# -eq 0 ]]; then
     fi
 fi
 
-# Fallback for larger scripts or scripts with parameters: copy to %TEMP%, run, delete
+# Fallback for larger scripts or scripts with parameters: upload to user home (%USERPROFILE%), run, delete
 REMOTE_NAME="ag_tmp_$(date +%s)_$$.ps1"
-scp -q -o ControlPath="$SOCK" -o BatchMode=yes "$SCRIPT" "${TARGET}:%TEMP%/${REMOTE_NAME}" 2>/dev/null || {
-    # Windows OpenSSH sftp/scp prefers C:/Windows/Temp or user home relative path
-    scp -q -o ControlPath="$SOCK" -o BatchMode=yes "$SCRIPT" "${TARGET}:${REMOTE_NAME}"
-    ssh -o ControlPath="$SOCK" -o BatchMode=yes "$TARGET" \
-        "powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\\${REMOTE_NAME} $* & del /f /q %USERPROFILE%\\${REMOTE_NAME}"
-    exit 0
-}
+scp -q -o ControlPath="$SOCK" -o BatchMode=yes "$SCRIPT" "${TARGET}:${REMOTE_NAME}"
 ssh -o ControlPath="$SOCK" -o BatchMode=yes "$TARGET" \
-    "powershell -NoProfile -ExecutionPolicy Bypass -File %TEMP%\\${REMOTE_NAME} $* & del /f /q %TEMP%\\${REMOTE_NAME}"
+    "powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\\${REMOTE_NAME} $* & del /f /q %USERPROFILE%\\${REMOTE_NAME}"

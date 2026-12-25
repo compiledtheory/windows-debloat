@@ -10,47 +10,59 @@
 $ErrorActionPreference = 'SilentlyContinue'
 
 Write-Output "=== 1. BROWSER EXTENSIONS AUDIT ==="
-$chromiumExtRoots = @(
-    @{ Browser='Chrome'; Path="$env:LOCALAPPDATA\Google\Chrome\User Data\Default\Extensions" },
-    @{ Browser='Edge';   Path="$env:LOCALAPPDATA\Microsoft\Edge\User Data\Default\Extensions" },
-    @{ Browser='Brave';  Path="$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\User Data\Default\Extensions" }
+$chromiumUserData = @(
+    @{ Browser='Chrome';  Path="$env:LOCALAPPDATA\Google\Chrome\User Data" },
+    @{ Browser='Edge';    Path="$env:LOCALAPPDATA\Microsoft\Edge\User Data" },
+    @{ Browser='Brave';   Path="$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\User Data" },
+    @{ Browser='Vivaldi'; Path="$env:LOCALAPPDATA\Vivaldi\User Data" },
+    @{ Browser='Opera';   Path="$env:APPDATA\Opera Software\Opera Stable" },
+    @{ Browser='OperaGX'; Path="$env:APPDATA\Opera Software\Opera GX Stable" }
 )
 $extResults = @()
-foreach ($cr in $chromiumExtRoots) {
+foreach ($cr in $chromiumUserData) {
     if (-not (Test-Path $cr.Path)) { continue }
-    Get-ChildItem $cr.Path -Directory | ForEach-Object {
-        $extId = $_.Name
-        $verDir = Get-ChildItem $_.FullName -Directory | Sort-Object Name -Descending | Select-Object -First 1
-        if ($verDir) {
-            $mfPath = Join-Path $verDir.FullName 'manifest.json'
-            $name = '(unknown)'
-            if (Test-Path $mfPath) {
-                $mf = [IO.File]::ReadAllText($mfPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-                $name = $mf.name
-                if ($name -like '__MSG_*__') {
-                    $key = $name -replace '^__|__$','' -replace '^MSG_',''
-                    foreach ($loc in @('en','en_US','pl')) {
-                        $msgFile = Join-Path $verDir.FullName "_locales\$loc\messages.json"
-                        if (Test-Path $msgFile) {
-                            $mj = [IO.File]::ReadAllText($msgFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
-                            $prop = $mj.PSObject.Properties | Where-Object { $_.Name -ieq $key } | Select-Object -First 1
-                            if ($prop -and $prop.Value.message) { $name = $prop.Value.message; break }
+    $profiles = @()
+    if (Test-Path (Join-Path $cr.Path 'Extensions')) { $profiles += @{ Name='Default'; ExtPath=(Join-Path $cr.Path 'Extensions') } }
+    Get-ChildItem $cr.Path -Directory | Where-Object { $_.Name -match '^(Default|Profile \d+)$' } | ForEach-Object {
+        $ep = Join-Path $_.FullName 'Extensions'
+        if (Test-Path $ep) { $profiles += @{ Name=$_.Name; ExtPath=$ep } }
+    }
+    foreach ($pr in $profiles) {
+        Get-ChildItem $pr.ExtPath -Directory | ForEach-Object {
+            $extId = $_.Name
+            $verDir = Get-ChildItem $_.FullName -Directory | Sort-Object Name -Descending | Select-Object -First 1
+            if ($verDir) {
+                $mfPath = Join-Path $verDir.FullName 'manifest.json'
+                $name = '(unknown)'
+                if (Test-Path $mfPath) {
+                    $mf = [IO.File]::ReadAllText($mfPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+                    $name = $mf.name
+                    if ($name -like '__MSG_*__') {
+                        $key = $name -replace '^__|__$','' -replace '^MSG_',''
+                        foreach ($loc in @('en','en_US','pl')) {
+                            $msgFile = Join-Path $verDir.FullName "_locales\$loc\messages.json"
+                            if (Test-Path $msgFile) {
+                                $mj = [IO.File]::ReadAllText($msgFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+                                $prop = $mj.PSObject.Properties | Where-Object { $_.Name -ieq $key } | Select-Object -First 1
+                                if ($prop -and $prop.Value.message) { $name = $prop.Value.message; break }
+                            }
                         }
                     }
                 }
+                $extResults += [PSCustomObject]@{ Browser=$cr.Browser; Profile=$pr.Name; Id=$extId; Version=$verDir.Name; Name=$name }
             }
-            $extResults += [PSCustomObject]@{ Browser=$cr.Browser; Id=$extId; Version=$verDir.Name; Name=$name }
         }
     }
 }
 $ffRoot = "$env:APPDATA\Mozilla\Firefox\Profiles"
 if (Test-Path $ffRoot) {
     Get-ChildItem $ffRoot -Directory | ForEach-Object {
+        $profName = $_.Name
         $ej = Join-Path $_.FullName 'extensions.json'
         if (Test-Path $ej) {
             $j = [IO.File]::ReadAllText($ej, [Text.Encoding]::UTF8) | ConvertFrom-Json
             $j.addons | Where-Object { $_.type -eq 'extension' -and $_.location -ne 'app-builtin' } | ForEach-Object {
-                $extResults += [PSCustomObject]@{ Browser='Firefox'; Id=$_.id; Version=$_.version; Name=$_.defaultLocale.name }
+                $extResults += [PSCustomObject]@{ Browser='Firefox'; Profile=$profName; Id=$_.id; Version=$_.version; Name=$_.defaultLocale.name }
             }
         }
     }

@@ -1,4 +1,4 @@
-#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Modular, safe Windows 10/11 debloat and HDD optimization script.
@@ -23,6 +23,7 @@ param(
     [switch]$OptimizeVisualFX,
     [switch]$CleanUpdateCache,
     [switch]$ClearTemp,
+    [string[]]$Exclude = @(),
     [switch]$DryRun,
     [int]$TimeoutSeconds = 90
 )
@@ -71,6 +72,56 @@ function Set-RegDWord($Path, $Name, $Value) {
     }
 }
 
+function Test-IsExcluded($Name) {
+    foreach ($ex in $Exclude) {
+        if ($ex -and $Name -like "*$ex*") { return $true }
+    }
+    return $false
+}
+
+function Invoke-RegistryUninstalls($Pattern) {
+    $regRoots = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )
+    $regRoots | ForEach-Object {
+        Get-ItemProperty $_ | Where-Object { $_.DisplayName -match $Pattern } | ForEach-Object {
+            if (Test-IsExcluded $_.DisplayName) {
+                Write-Output "[KEEP] $($_.DisplayName) (excluded)"
+                return
+            }
+            $u = if ($_.QuietUninstallString) { $_.QuietUninstallString } else { $_.UninstallString }
+            if ($u -match '(?i)msiexec.*(\{[0-9A-Fa-f-]{36}\})') {
+                Invoke-UninstallerWithTimeout $_.DisplayName 'msiexec.exe' "/X$($Matches[1]) /qn /norestart" 60
+            } elseif (-not $u -and $_.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') {
+                Invoke-UninstallerWithTimeout $_.DisplayName 'msiexec.exe' "/X$($_.PSChildName) /qn /norestart" 60
+            } elseif ($u -match '^"([^"]+)"\s*(.*)$') {
+                $exe = $Matches[1]; $arg = $Matches[2]
+                if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall') { $arg = "$arg /S".Trim() }
+                Invoke-UninstallerWithTimeout $_.DisplayName $exe $arg 90
+            } elseif ($u -match '^(\S+\.exe)\s*(.*)$') {
+                $exe = $Matches[1]; $arg = $Matches[2]
+                if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall') { $arg = "$arg /S".Trim() }
+                Invoke-UninstallerWithTimeout $_.DisplayName $exe $arg 90
+            }
+        }
+    }
+}
+
+function Remove-UwpList($Names) {
+    $count = 0
+    foreach ($app in $Names) {
+        if (Test-IsExcluded $app) { Write-Output "[KEEP] UWP $app (excluded)"; continue }
+        $pkg = Get-AppxPackage -Name $app
+        if ($pkg) {
+            Invoke-Step "Remove UWP: $app" { $pkg | Remove-AppxPackage }
+            $count++
+        }
+    }
+    return $count
+}
+
 # ==============================================================================
 # TIER 1: Common PUPs, Scareware, Leftover Updaters & EOL Apps
 # ==============================================================================
@@ -88,34 +139,8 @@ if ($Tier1PUPs) {
         Remove-ItemProperty -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Skype for Desktop'
     }
 
-    # Dynamically discover MSI/EXE uninstallers for known PUPs & EOL apps
-    $pupPattern = '^(Restoro|CCleaner|Avast Update Helper|McAfee WebAdvisor|Host App Service|Adobe Flash Player|Adobe AIR|Skype )'
-    $regRoots = @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    )
-    $regRoots | ForEach-Object {
-        Get-ItemProperty $_ | Where-Object { $_.DisplayName -match $pupPattern } | ForEach-Object {
-            $u = if ($_.QuietUninstallString) { $_.QuietUninstallString } else { $_.UninstallString }
-            if ($u -match '\{[0-9A-Fa-f-]{36}\}') {
-                Invoke-UninstallerWithTimeout $_.DisplayName 'msiexec.exe' "/X$($Matches[0]) /qn /norestart" 60
-            } elseif ($u -match '^"([^"]+)"\s*(.*)$') {
-                $exe = $Matches[1]; $arg = $Matches[2]
-                if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall') { $arg = "$arg /S".Trim() }
-                Invoke-UninstallerWithTimeout $_.DisplayName $exe $arg 90
-            } elseif ($u -match '^(\S+\.exe)\s*(.*)$') {
-                $exe = $Matches[1]; $arg = $Matches[2]
-                if ($arg -notmatch '/S|/s|/SILENT|/VERYSILENT|/silent|-uninstall') { $arg = "$arg /S".Trim() }
-                Invoke-UninstallerWithTimeout $_.DisplayName $exe $arg 90
-            }
-        }
-    }
-
-    @('McAfeeInc.06.McAfeeSecurityAdvisorforLenovo','Amazon.com.Amazon','king.com.CandyCrushSaga','Microsoft.SkypeApp') | ForEach-Object {
-        $pkg = Get-AppxPackage -Name $_
-        if ($pkg) { Invoke-Step "Remove UWP: $_" { $pkg | Remove-AppxPackage } }
-    }
+    Invoke-RegistryUninstalls '^(Restoro|CCleaner|Avast Update Helper|McAfee WebAdvisor|Host App Service|Adobe Flash Player|Adobe AIR|Skype |Amazon 1Button App)'
+    [void](Remove-UwpList @('McAfeeInc.06.McAfeeSecurityAdvisorforLenovo','Amazon.com.Amazon','king.com.CandyCrushSaga','Microsoft.SkypeApp'))
 }
 
 # ==============================================================================
@@ -132,13 +157,12 @@ if ($Tier2OEM) {
         Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'PhoneCompanion'
     }
 
-    @('E046963F.LenovoCompanion','E0469640.DeviceCollaboration','Weather.TheWeatherChannelforLenovo',
+    Invoke-RegistryUninstalls '^(Lenovo Vantage Service|Lenovo Solution Center|Lenovo PhoneCompanion|Lenovo Mobile Phone Wireless Import|Lenovo FusionEngine|Metric Collection SDK|CCSDK|UESDK|SHAREit|Dependency Package Update|User Manuals|Instrukcje użytkownika)'
+
+    [void](Remove-UwpList @('E046963F.LenovoCompanion','E0469640.DeviceCollaboration','Weather.TheWeatherChannelforLenovo',
       'CyberLinkCorp.id.PowerDVDforLenovoIdea','AD2F1837.HPPrinterControl','Evernote.Evernote','DailymotionSA.Dailymotion',
       'Facebook.InstagramBeta','FilmOnLiveTVFree.FilmOnLiveTVFree',
-      'TripAdvisorLLC.TripAdvisorHotelsFlightsRestaurants','ZinioLLC.Zinio') | ForEach-Object {
-        $pkg = Get-AppxPackage -Name $_
-        if ($pkg) { Invoke-Step "Remove OEM UWP: $_" { $pkg | Remove-AppxPackage } }
-    }
+      'TripAdvisorLLC.TripAdvisorHotelsFlightsRestaurants','ZinioLLC.Zinio'))
 }
 
 # ==============================================================================
@@ -205,14 +229,7 @@ if ($Tier3UWPAndTelemetry) {
         'Microsoft.Reader','Microsoft.OfficePushNotificationUtility',
         'Microsoft.OutlookForWindows','Microsoft.Office.OneNote'
     )
-    $removed = 0
-    foreach ($app in $msBloat) {
-        $pkg = Get-AppxPackage -Name $app
-        if ($pkg) {
-            Invoke-Step "Remove UWP: $app" { $pkg | Remove-AppxPackage }
-            $removed++
-        }
-    }
+    $removed = Remove-UwpList $msBloat
     Write-Output "Removed MS UWP bloat packages: $removed"
 }
 

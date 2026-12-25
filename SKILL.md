@@ -55,16 +55,16 @@ approved and which steps remain):
     "plan_file": "runs/MY-LAPTOP_20261225_113000_plan.md",
     "switches": ["-Tier1PUPs", "-Tier2OEM", "-Tier3UWPAndTelemetry", "-ThrottleDefenderAndHDD", "-ClearTemp"],
     "targets": ["Restoro", "CCleaner 7", "Lenovo Vantage Service"],
-    "keep": ["Microsoft 365", "Google Chrome", "HP Printer Control"]
+    "keep": ["Microsoft 365", "Google Chrome", "HPPrinterControl"]
   },
   "steps": {
     "openssh_setup": "skipped",
     "audit_system": "done",
     "audit_extended": "done",
+    "diagnose_disk": "skipped",
     "create_plan": "pending",
     "backup_state": "pending",
     "backup_browsers": "pending",
-    "diagnose_disk": "pending",
     "cleanup_tier1_pups": "pending",
     "cleanup_tier2_oem": "pending",
     "cleanup_tier3_uwp": "pending",
@@ -198,7 +198,8 @@ Run [audit-system.ps1](./scripts/audit-system.ps1) and
 6. Non-Microsoft scheduled tasks and running services
 7. Temp folder executables/scripts (depth 2 only) and Startup folder targets
 8. Background Apps global toggle, Taskbar Feeds/News & Interests, and removable UWP apps
-9. **Extended checks (`audit-extended.ps1`):** Browser extensions (Chrome/Edge/Brave/Firefox), WinINET proxy / `hosts` / DNS hygiene, targeted disk-space breakdown (`Windows.old`, `SoftwareDistribution\Download`, `hiberfil.sys`, `pagefile.sys`), active Power Plan & Visual FX settings, and RAM/SSD hardware upgrade readiness (`Win32_PhysicalMemory`, empty slots, DDR type/speed, bus type)
+9. **Extended checks (`audit-extended.ps1`):** Browser extensions (all profiles across Chrome/Edge/Brave/Vivaldi/Opera/Firefox), WinINET proxy / `hosts` / DNS hygiene, targeted disk-space breakdown (`Windows.old`, `SoftwareDistribution\Download`, `hiberfil.sys`, `pagefile.sys`), active Power Plan & Visual FX settings, and RAM/SSD hardware upgrade readiness (`Win32_PhysicalMemory`, empty slots, DDR type/speed, bus type)
+10. **Optional 100% Disk Diagnostic (`diagnose-disk.ps1`):** If 100% disk/CPU usage is reported, run [diagnose-disk.ps1](./scripts/diagnose-disk.ps1) right here (still 100% read-only, locale-independent WMI counters) to inspect live per-process Disk Read/Write KB/s & IOPS, key disk-heavy services (`SysMain`, `WSearch`, `wuauserv`, `TrustedInstaller`, `DoSvc`, `DiagTrack`, `WinDefend`, `ClickToRunSvc`, `BITS`), Pagefile pressure, Defender scan/signature age, SMART reliability counters, and System Event Log `disk`/`storahci`/`atapi`/`Ntfs` errors. *(Can also be re-run after cleanup if disk stays pegged.)*
 
 **Flag for review:**
 - **PUPs / Scareware / Adware:** Restoro, CCleaner, Avast/AVG leftovers, McAfee WebAdvisor, Pokki/SweetLabs, Amazon 1Button, Candy Crush
@@ -222,7 +223,7 @@ Immediately after the read-only audits (`audit_system` + `audit_extended`):
 3. Present the plan to the user for review. **Do not modify the target PC until
    the user approves.** Once approved, set `plan.approved = true` and
    `steps.create_plan = "done"` in the manifest, then follow the saved plan
-   through Steps 3–6.
+   through Steps 3–5.
 
 ---
 
@@ -249,22 +250,11 @@ Before modifying any services, browser policies, startup entries, or running cle
 
 ---
 
-## Step 4: Diagnose 100% Disk / CPU Spikes (If Reported)
-
-Run [diagnose-disk.ps1](./scripts/diagnose-disk.ps1) (locale-independent WMI
-counters — works on non-English Windows) to check:
-- Live per-process Disk Read/Write KB/s & IOPS (`Win32_PerfFormattedData_PerfProc_Process`)
-- Key disk-heavy services (`SysMain`, `WSearch`, `wuauserv`, `TrustedInstaller`, `DoSvc`, `DiagTrack`, `WinDefend`, `ClickToRunSvc`, `BITS`)
-- Pagefile pressure (`Win32_PageFileUsage`)
-- Windows Defender scan & signature age (`Get-MpComputerStatus`)
-- SMART reliability counters (`Get-StorageReliabilityCounter`) and recent System Event Log `disk`/`storahci`/`atapi`/`Ntfs` errors
-
----
-
-## Step 5: Tiered Cleanup (After User Approval)
+## Step 4: Tiered Cleanup (After User Approval)
 
 Run [cleanup-bloat.ps1](./scripts/cleanup-bloat.ps1) with `-DryRun` first if
-desired, then with the user-approved switches:
+desired, then with the user-approved switches (pass `-Exclude` for any items in
+`plan.keep` that would otherwise be removed, e.g. `-Exclude 'HPPrinterControl','OneNote'`):
 
 - `-Tier1PUPs` — Stops/disables PUP services, removes PUP/Avast/Piriform/Flash scheduled tasks & `Run` entries, and runs silent uninstallers with timeout guards.
 - `-Tier2OEM` — Stops/disables Lenovo/OEM bloat services, removes `\Lenovo*` tasks, and uninstalls legacy OEM packages.
@@ -278,7 +268,7 @@ desired, then with the user-approved switches:
 
 ---
 
-## Step 6: Verify & Close Out
+## Step 5: Verify & Close Out
 
 1. Re-run a quick check of free RAM, free `C:` space, top 10 processes, and remaining flagged services/tasks to verify before/after gains.
 2. Record the final `metrics.after` values (`free_ram_mb`, `c_free_gb`, `health_score`), mark `verify_health = "done"`, and set `status = "completed"` in the active run manifest under `./runs/`.
