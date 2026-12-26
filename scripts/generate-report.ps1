@@ -26,6 +26,8 @@ param(
 
     [string]$SecurityConfigPath,
 
+    [string]$PersistencePath,
+
     [string]$HistoryPath,
 
     [string]$MachineUuid,
@@ -118,6 +120,17 @@ if ($SecurityConfigPath) {
     $secCfg = [IO.File]::ReadAllText($SecurityConfigPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
 } elseif ($ap -and $ap.PSObject.Properties['security_config'] -and $ap.security_config) {
     $secCfg = $ap.security_config
+}
+
+$persistData = $null
+if ($PersistencePath) {
+    $PersistencePath = Resolve-FsPath $PersistencePath
+    if (-not (Test-Path -LiteralPath $PersistencePath)) {
+        throw "Persistence JSON not found: $PersistencePath"
+    }
+    $persistData = [IO.File]::ReadAllText($PersistencePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+} elseif ($ap -and $ap.PSObject.Properties['persistence'] -and $ap.persistence) {
+    $persistData = $ap.persistence
 }
 
 $isCombined  = ($null -ne $m) -and ($null -ne $ap) -and (-not $AuditOnly.IsPresent)
@@ -969,6 +982,57 @@ if ($secCfg) {
 "@
 }
 
+$persistSection = ''
+if ($persistData) {
+    $psFlagRows = if (@($persistData.flagged).Count -gt 0) {
+        (@($persistData.flagged) | ForEach-Object {
+            "<tr><td>$(Esc $_.source)</td><td><strong>$(Esc $_.name)</strong></td><td class=`"warn`">$(Esc $_.signature)</td><td class=`"fail`">$(Esc $_.flags)</td><td class=`"muted`" style=`"font-size:0.74rem;word-break:break-all;`">$(Esc $_.command)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="5" class="ok">No unsigned, missing, WMI, or unusual-path persistence items flagged.</td></tr>' }
+
+    $psAll = @($persistData.run_entries) + @($persistData.startup_files) + @($persistData.scheduled_tasks) + @($persistData.auto_services) + @($persistData.wmi_entries)
+    $psAllRows = if ($psAll.Count -gt 0) {
+        ($psAll | Select-Object -First 150 | ForEach-Object {
+            $sigCls = if ($_.signature -eq 'Valid') { 'ok' } elseif ($_.signature -in @('NotSigned', 'HashMismatch', 'NotTrusted', 'Missing')) { 'warn' } else { 'muted' }
+            "<tr><td>$(Esc $_.source)</td><td><strong>$(Esc $_.name)</strong></td><td><span class=`"$sigCls`">$(Esc $_.signature)</span></td><td class=`"muted`" style=`"font-size:0.74rem;word-break:break-all;`">$(Esc $_.command)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="4" class="muted">None observed.</td></tr>' }
+
+    $wl = $persistData.winlogon
+    $wlHtml = if ($wl -and @($wl.anomalies).Count -gt 0) {
+        (@($wl.anomalies) | ForEach-Object { "<li class=`"warn`">$(Esc $_)</li>" }) -join "`n"
+    } else {
+        "<li class=`"ok`">Shell=$(Esc $wl.shell) | Userinit=$(Esc $wl.userinit) (defaults intact)</li>"
+    }
+
+    $persistSection = @"
+      <section class="kpis" style="grid-template-columns:repeat(5,minmax(0,1fr));">
+        <div class="kpi"><div class="k">Flagged</div><div class="v $(if([int]$persistData.summary.flagged_count -gt 0){'warn'}else{'ok'})">$(Esc $persistData.summary.flagged_count)</div><div class="d">review recommended</div></div>
+        <div class="kpi"><div class="k">Run / Startup</div><div class="v">$([int]$persistData.summary.run_entries_count + [int]$persistData.summary.startup_files_count)</div><div class="d">$(Esc $persistData.summary.run_entries_count) Run, $(Esc $persistData.summary.startup_files_count) folder</div></div>
+        <div class="kpi"><div class="k">Tasks / Services</div><div class="v">$([int]$persistData.summary.scheduled_tasks + [int]$persistData.summary.auto_services)</div><div class="d">$(Esc $persistData.summary.scheduled_tasks) tasks, $(Esc $persistData.summary.auto_services) svcs</div></div>
+        <div class="kpi"><div class="k">WMI Subs</div><div class="v $(if([int]$persistData.summary.wmi_subscriptions -gt 0){'warn'}else{'ok'})">$(Esc $persistData.summary.wmi_subscriptions)</div><div class="d">event consumers/filters</div></div>
+        <div class="kpi"><div class="k">Signatures Checked</div><div class="v">$(Esc $persistData.summary.signatures_checked)</div><div class="d">Winlogon anom: $(Esc $persistData.summary.winlogon_anomalies)</div></div>
+      </section>
+      <h2>Flagged Persistence Items</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Source</th><th>Name</th><th>Signature</th><th>Flags</th><th>Command / Target</th></tr></thead>
+          <tbody>$psFlagRows</tbody>
+        </table>
+      </div>
+      <div class="card" style="margin-bottom:16px;"><div class="card-head"><h3>Winlogon Configuration</h3><span class="chip">$(Esc $persistData.summary.winlogon_anomalies) anomalies</span></div><ul class="clean">$wlHtml</ul></div>
+      <details>
+        <summary style="cursor:pointer;padding:8px 0;font-size:0.78rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Full Persistence Inventory ($($psAll.Count) entries, showing up to 150)</summary>
+        <div class="card" style="padding:0;overflow:hidden;margin-top:6px;">
+          <table class="mini">
+            <thead><tr><th>Source</th><th>Name</th><th>Signature</th><th>Command / Target</th></tr></thead>
+            <tbody>$psAllRows</tbody>
+          </table>
+        </div>
+      </details>
+"@
+}
+
 $compareSection = ''
 if ($historySnapshots.Count -gt 0) {
     $cmpRowsSb = New-Object Text.StringBuilder
@@ -1181,6 +1245,7 @@ $html = @"
   #tab-storage:checked ~ label[for="tab-storage"],
   #tab-network:checked ~ label[for="tab-network"],
   #tab-security:checked ~ label[for="tab-security"],
+  #tab-persist:checked ~ label[for="tab-persist"],
   #tab-compare:checked ~ label[for="tab-compare"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
   #tab-overview:checked ~ #panel-overview,
   #tab-perf:checked ~ #panel-perf,
@@ -1190,6 +1255,7 @@ $html = @"
   #tab-storage:checked ~ #panel-storage,
   #tab-network:checked ~ #panel-network,
   #tab-security:checked ~ #panel-security,
+  #tab-persist:checked ~ #panel-persist,
   #tab-compare:checked ~ #panel-compare { display:block; }
   .ov-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
   .ov-grid > div { display:flex; flex-direction:column; }
@@ -1355,7 +1421,7 @@ $html = @"
     <input class="tab-radio" type="radio" name="tab" id="tab-findings">
     <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-checks">
-    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($storageDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-storage`">`n    <label class=`"tab-lbl`" for=`"tab-storage`">Storage</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
+    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($storageDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-storage`">`n    <label class=`"tab-lbl`" for=`"tab-storage`">Storage</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($persistSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-persist`">`n    <label class=`"tab-lbl`" for=`"tab-persist`">Persistence ($(Esc $persistData.summary.flagged_count) flagged)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
     <div class="tab-bar-line"></div>
 
     <div class="tab-panel" id="panel-overview">
@@ -1450,6 +1516,11 @@ $networkExposureSection
 
     <div class="tab-panel" id="panel-security">
 $securityConfigSection
+    </div>
+"@ } else { '' })$(if ($persistSection) { @"
+
+    <div class="tab-panel" id="panel-persist">
+$persistSection
     </div>
 "@ } else { '' })$(if ($compareSection) { @"
 

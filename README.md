@@ -55,7 +55,7 @@ Clone into your skills directory (e.g., `~/.gemini/config/skills/winspect`). The
 | `SKILL.md` | Agent runbook (pre-flight, safety rules, 6-step workflow) |
 | `references/` | On-demand docs: `ssh-setup.md`, `manifest-schema.md`, `cleanup-reference.md`, `browser-migration.md` |
 | `scripts/run-audit-only.ps1` | Read-only-by-construction audit orchestrator + HTML report |
-| `scripts/audit-*.ps1`, `diagnose-disk.ps1` | System, extended, health metrics, network diagnostics (default), storage diagnostics (default), disk space, driver, network exposure, security config, and 100% disk audits |
+| `scripts/audit-*.ps1`, `diagnose-disk.ps1` | System, extended, health metrics, network/storage diagnostics (default), disk space, driver, network exposure, security config, persistence, and 100% disk audits |
 | `scripts/backup-*.ps1` | System Restore Point / state JSON + cache-free browser backup |
 | `scripts/cleanup-bloat.ps1` | Tiered cleanup with `-DryRun` and verified `-Exclude` protection |
 | `scripts/manage-manifest.ps1` | Atomic, resumable run manifest manager (`runs/*.json`) |

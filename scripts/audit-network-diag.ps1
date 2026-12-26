@@ -177,7 +177,7 @@ try {
         if ($sigMatch.Success) {
             $sigPct = [int]$sigMatch.Groups[1].Value
             $ssidM  = [regex]::Match($text, '(?m)^\s*SSID\s*:\s*(.+)$')
-            $chanM  = [regex]::Match($text, '(?m)^\s*(?:Channel|Kanał)\s*:\s*(\d+)')
+            $chanM  = [regex]::Match($text, '(?m)^\s*(?:Channel|Kana.)\s*:\s*(\d+)')
             $radM   = [regex]::Match($text, '(?m)^\s*(?:Radio type|Typ radia)\s*:\s*(.+)$')
             $wifiObj = [PSCustomObject]@{
                 connected  = $true

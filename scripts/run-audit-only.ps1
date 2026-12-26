@@ -21,6 +21,7 @@ param(
     [switch]$IncludeDiskDiag,
     [switch]$IncludeNetworkExposure,
     [switch]$IncludeSecurityConfig,
+    [switch]$IncludePersistence,
     [ValidateRange(5, 300)]
     [int]$CpuSampleSeconds = 60,
     [ValidateRange(1, 90)]
@@ -89,6 +90,7 @@ try {
         diagnose_disk          = if ($IncludeDiskDiag)        { 'pending' } else { 'skipped' }
         audit_network_exposure = if ($IncludeNetworkExposure) { 'pending' } else { 'skipped' }
         audit_security_config  = if ($IncludeSecurityConfig)  { 'pending' } else { 'skipped' }
+        audit_persistence      = if ($IncludePersistence)     { 'pending' } else { 'skipped' }
     }
     $stepDetails = [ordered]@{}
     $failedChecks = New-Object System.Collections.Generic.List[object]
@@ -169,6 +171,16 @@ try {
         if (Test-Path -LiteralPath $secCfgJsonPath) {
             $secCfgObj = [IO.File]::ReadAllText($secCfgJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
             Remove-Item -LiteralPath $secCfgJsonPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $persistObj = $null
+    if ($IncludePersistence) {
+        $persistJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_persist_${runId}.json"
+        $null = Invoke-ReadOnlyCheck -StepName 'audit_persistence' -ScriptFile 'audit-persistence.ps1' -ArgsMap @{ JsonOut = $persistJsonPath }
+        if (Test-Path -LiteralPath $persistJsonPath) {
+            $persistObj = [IO.File]::ReadAllText($persistJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            Remove-Item -LiteralPath $persistJsonPath -Force -ErrorAction SilentlyContinue
         }
     }
 
@@ -412,6 +424,7 @@ try {
         storage_diag      = $storageObj
         network_exposure  = $netExpObj
         security_config   = $secCfgObj
+        persistence       = $persistObj
         manifest_path     = $manifestPath
         no_remediation    = $true
     }
