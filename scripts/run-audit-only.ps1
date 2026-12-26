@@ -20,6 +20,7 @@ param(
     [switch]$IncludeDrivers,
     [switch]$IncludeDiskDiag,
     [switch]$IncludeNetworkExposure,
+    [switch]$IncludeSecurityConfig,
     [ValidateRange(5, 300)]
     [int]$CpuSampleSeconds = 60,
     [ValidateRange(1, 90)]
@@ -85,6 +86,7 @@ try {
         audit_drivers          = if ($IncludeDrivers)         { 'pending' } else { 'skipped' }
         diagnose_disk          = if ($IncludeDiskDiag)        { 'pending' } else { 'skipped' }
         audit_network_exposure = if ($IncludeNetworkExposure) { 'pending' } else { 'skipped' }
+        audit_security_config  = if ($IncludeSecurityConfig)  { 'pending' } else { 'skipped' }
     }
     $stepDetails = [ordered]@{}
     $failedChecks = New-Object System.Collections.Generic.List[object]
@@ -139,6 +141,16 @@ try {
         if (Test-Path -LiteralPath $netExpJsonPath) {
             $netExpObj = [IO.File]::ReadAllText($netExpJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
             Remove-Item -LiteralPath $netExpJsonPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $secCfgObj = $null
+    if ($IncludeSecurityConfig) {
+        $secCfgJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_seccfg_${runId}.json"
+        $null = Invoke-ReadOnlyCheck -StepName 'audit_security_config' -ScriptFile 'audit-security-config.ps1' -ArgsMap @{ JsonOut = $secCfgJsonPath }
+        if (Test-Path -LiteralPath $secCfgJsonPath) {
+            $secCfgObj = [IO.File]::ReadAllText($secCfgJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            Remove-Item -LiteralPath $secCfgJsonPath -Force -ErrorAction SilentlyContinue
         }
     }
 
@@ -379,6 +391,7 @@ try {
         steps             = $steps
         health_metrics    = $hmObj
         network_exposure  = $netExpObj
+        security_config   = $secCfgObj
         manifest_path     = $manifestPath
         no_remediation    = $true
     }

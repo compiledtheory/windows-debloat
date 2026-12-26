@@ -20,6 +20,8 @@ param(
 
     [string]$NetworkExposurePath,
 
+    [string]$SecurityConfigPath,
+
     [string]$HistoryPath,
 
     [string]$MachineUuid,
@@ -79,6 +81,17 @@ if ($NetworkExposurePath) {
     $ne = [IO.File]::ReadAllText($NetworkExposurePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
 } elseif ($ap -and $ap.PSObject.Properties['network_exposure'] -and $ap.network_exposure) {
     $ne = $ap.network_exposure
+}
+
+$secCfg = $null
+if ($SecurityConfigPath) {
+    $SecurityConfigPath = Resolve-FsPath $SecurityConfigPath
+    if (-not (Test-Path -LiteralPath $SecurityConfigPath)) {
+        throw "Security config JSON not found: $SecurityConfigPath"
+    }
+    $secCfg = [IO.File]::ReadAllText($SecurityConfigPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+} elseif ($ap -and $ap.PSObject.Properties['security_config'] -and $ap.security_config) {
+    $secCfg = $ap.security_config
 }
 
 $isCombined  = ($null -ne $m) -and ($null -ne $ap) -and (-not $AuditOnly.IsPresent)
@@ -749,6 +762,49 @@ if ($ne) {
 "@
 }
 
+$securityConfigSection = ''
+if ($secCfg) {
+    $scRows = if (@($secCfg.checks).Count -gt 0) {
+        (@($secCfg.checks) | ForEach-Object {
+            $cls = switch ([string]$_.status) { 'OK' { 'ok' } 'Warn' { 'warn' } 'Info' { 'muted' } default { 'muted' } }
+            "<tr><td><strong>$(Esc $_.name)</strong></td><td><span class=`"$cls`" style=`"font-weight:600;`">$(Esc $_.status)</span></td><td>$(Esc $_.value)</td><td class=`"muted`">$(Esc $_.detail)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="4" class="muted">No checks recorded.</td></tr>' }
+
+    $epRows = if ($secCfg.execution_policy -and @($secCfg.execution_policy).Count -gt 0) {
+        (@($secCfg.execution_policy) | ForEach-Object {
+            "<tr><td><strong>$(Esc $_.scope)</strong></td><td class=`"muted`">$(Esc $_.policy)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="2" class="muted">Unavailable</td></tr>' }
+
+    $scNote = if ($secCfg.note) { Esc $secCfg.note } else { 'PowerShell execution policy is reported for informational purposes only and is not treated as a security boundary.' }
+    $securityConfigSection = @"
+      <div class="notice"><strong>Note:</strong> $scNote</div>
+      <section class="kpis">
+        <div class="kpi"><div class="k">OK</div><div class="v ok">$(Esc $secCfg.summary.ok_count)</div><div class="d">checks passed</div></div>
+        <div class="kpi"><div class="k">Warnings</div><div class="v $(if([int]$secCfg.summary.warn_count -gt 0){'warn'}else{'ok'})">$(Esc $secCfg.summary.warn_count)</div><div class="d">review recommended</div></div>
+        <div class="kpi"><div class="k">Info</div><div class="v">$(Esc $secCfg.summary.info_count)</div><div class="d">informational</div></div>
+        <div class="kpi"><div class="k">Unavailable</div><div class="v">$(Esc $secCfg.summary.unavailable_count)</div><div class="d">admin / unsupported</div></div>
+      </section>
+      <h2>Windows Security Configuration ($(Esc $secCfg.summary.total_checks) checks)</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Check</th><th>Status</th><th>Value</th><th>Detail</th></tr></thead>
+          <tbody>$scRows</tbody>
+        </table>
+      </div>
+      <details>
+        <summary style="cursor:pointer;padding:8px 0;font-size:0.78rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">PowerShell Execution Policy Scopes (Informational)</summary>
+        <div class="card" style="padding:0;overflow:hidden;margin-top:6px;">
+          <table class="mini">
+            <thead><tr><th>Scope</th><th>Policy</th></tr></thead>
+            <tbody>$epRows</tbody>
+          </table>
+        </div>
+      </details>
+"@
+}
+
 $compareSection = ''
 if ($historySnapshots.Count -gt 0) {
     $cmpRowsSb = New-Object Text.StringBuilder
@@ -958,12 +1014,14 @@ $html = @"
   #tab-findings:checked ~ label[for="tab-findings"],
   #tab-checks:checked ~ label[for="tab-checks"],
   #tab-network:checked ~ label[for="tab-network"],
+  #tab-security:checked ~ label[for="tab-security"],
   #tab-compare:checked ~ label[for="tab-compare"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
   #tab-overview:checked ~ #panel-overview,
   #tab-perf:checked ~ #panel-perf,
   #tab-findings:checked ~ #panel-findings,
   #tab-checks:checked ~ #panel-checks,
   #tab-network:checked ~ #panel-network,
+  #tab-security:checked ~ #panel-security,
   #tab-compare:checked ~ #panel-compare { display:block; }
   .ov-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
   .ov-grid > div { display:flex; flex-direction:column; }
@@ -1129,7 +1187,7 @@ $html = @"
     <input class="tab-radio" type="radio" name="tab" id="tab-findings">
     <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-checks">
-    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
+    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
     <div class="tab-bar-line"></div>
 
     <div class="tab-panel" id="panel-overview">
@@ -1209,6 +1267,11 @@ $auditFindingsSection
 
     <div class="tab-panel" id="panel-network">
 $networkExposureSection
+    </div>
+"@ } else { '' })$(if ($securityConfigSection) { @"
+
+    <div class="tab-panel" id="panel-security">
+$securityConfigSection
     </div>
 "@ } else { '' })$(if ($compareSection) { @"
 
