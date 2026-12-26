@@ -77,7 +77,7 @@ foreach ($cfg in $ipConfigs) {
     if (-not $fallbackGw -and $gw) { $fallbackGw = $gw }
 
     if ($ipv4 -match '169\.254\.') {
-        [void]$anomalies.Add("Adapter '$alias' has APIPA address ($ipv4) — DHCP likely failed.")
+        [void]$anomalies.Add("Adapter '$alias' has APIPA address ($ipv4) - DHCP likely failed.")
     }
     if ($ipv4 -and -not $gw -and -not $isVirtual) {
         [void]$anomalies.Add("Adapter '$alias' has IPv4 ($ipv4) but no default gateway.")
@@ -244,7 +244,7 @@ $result = [PSCustomObject]@{
 }
 
 Write-Output '=== NETWORK DIAGNOSTICS (READ-ONLY) ==='
-Write-Output ("Diagnosis: {0} — {1}" -f $diagStatus, $diagDetail)
+Write-Output ("Diagnosis: {0} - {1}" -f $diagStatus, $diagDetail)
 Write-Output ("Gateway ({0}): loss={1}% avg={2}ms | External ({3}): loss={4}% avg={5}ms | DNS avg={6}ms" -f `
     $primaryGw, $gwPing.loss_pct, $gwPing.avg_ms,
     $ExternalHost, $extPing.loss_pct, $extPing.avg_ms, $dnsAvgMs)

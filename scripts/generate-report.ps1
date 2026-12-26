@@ -20,6 +20,8 @@ param(
 
     [string]$NetworkDiagPath,
 
+    [string]$StorageDiagPath,
+
     [string]$NetworkExposurePath,
 
     [string]$SecurityConfigPath,
@@ -83,6 +85,17 @@ if ($NetworkDiagPath) {
     $netDiag = [IO.File]::ReadAllText($NetworkDiagPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
 } elseif ($ap -and $ap.PSObject.Properties['network_diag'] -and $ap.network_diag) {
     $netDiag = $ap.network_diag
+}
+
+$stDiag = $null
+if ($StorageDiagPath) {
+    $StorageDiagPath = Resolve-FsPath $StorageDiagPath
+    if (-not (Test-Path -LiteralPath $StorageDiagPath)) {
+        throw "Storage diagnostics JSON not found: $StorageDiagPath"
+    }
+    $stDiag = [IO.File]::ReadAllText($StorageDiagPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+} elseif ($ap -and $ap.PSObject.Properties['storage_diag'] -and $ap.storage_diag) {
+    $stDiag = $ap.storage_diag
 }
 
 $ne = $null
@@ -766,6 +779,75 @@ if ($netDiag) {
 "@
 }
 
+$storageDiagSection = ''
+if ($stDiag) {
+    $stDiskRows = if (@($stDiag.disks).Count -gt 0) {
+        (@($stDiag.disks) | ForEach-Object {
+            $hCls = if ($_.health_status -eq 'Healthy') { 'ok' } else { 'warn' }
+            "<tr><td><strong>$(Esc $_.friendly_name)</strong><div class=`"muted`" style=`"font-size:0.74rem;`">$(Esc $_.media_type) &bull; $(Esc $_.bus_type) &bull; $(Esc $_.size_gb) GB</div></td><td><span class=`"$hCls`">$(Esc $_.health_status)</span></td><td class=`"muted`">$(Esc $_.temperature_c)</td><td class=`"muted`">$(Esc $_.power_on_hours)</td><td class=`"muted`">$(Esc $_.read_errors_uncor)</td><td>$(Esc $_.ssd_life)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="6" class="muted">No physical disks reported.</td></tr>' }
+
+    $stPerfRows = if (@($stDiag.performance).Count -gt 0) {
+        (@($stDiag.performance) | ForEach-Object {
+            "<tr><td><strong>$(Esc $_.name)</strong></td><td class=`"num`">$(Esc $_.avg_read_ms) ms</td><td class=`"num`">$(Esc $_.avg_write_ms) ms</td><td class=`"num`">$(Esc $_.read_mb_s) MB/s</td><td class=`"num`">$(Esc $_.write_mb_s) MB/s</td><td class=`"num`">$(Esc $_.avg_pct)%</td><td class=`"num`">$(Esc $_.max_queue)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="7" class="muted">Performance counters unavailable.</td></tr>' }
+
+    $stVolRows = if (@($stDiag.volumes).Count -gt 0) {
+        (@($stDiag.volumes) | ForEach-Object {
+            $fCls = if ($null -ne $_.free_pct -and [double]$_.free_pct -lt 15) { 'warn' } else { 'ok' }
+            "<tr><td><strong>$(Esc $_.drive)</strong> $(Esc $_.label)</td><td>$(Esc $_.filesystem)</td><td class=`"num`">$(Esc $_.size_gb) GB</td><td class=`"num`">$(Esc $_.free_gb) GB</td><td class=`"num $fCls`">$(Esc $_.free_pct)%</td><td class=`"muted`">$(Esc $_.health)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="6" class="muted">No volumes reported.</td></tr>' }
+
+    $stEvtRows = if (@($stDiag.events).Count -gt 0) {
+        (@($stDiag.events) | ForEach-Object {
+            $eCls = if ($_.provider -eq 'Ntfs' -or $_.id -in @(7, 11, 51, 55)) { 'warn' } else { 'muted' }
+            "<tr><td class=`"muted`">$(Esc $_.time)</td><td><span class=`"$eCls`" style=`"font-weight:600;`">$(Esc $_.provider)</span></td><td class=`"num`">$(Esc $_.id)</td><td class=`"muted`" style=`"font-size:0.75rem;`">$(Esc $_.message)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="4" class="muted">No NTFS or storage warning/error events in window.</td></tr>' }
+
+    $stNote = if ($stDiag.note) { Esc $stDiag.note } else { 'SMART and vendor-specific health indicators are best-effort signals, not guarantees against sudden drive failure.' }
+    $storageDiagSection = @"
+      <div class="notice"><strong>Disclaimer:</strong> $stNote</div>
+      <section class="kpis">
+        <div class="kpi"><div class="k">Physical Disks</div><div class="v">$(Esc $stDiag.summary.disk_count)</div><div class="d">$(Esc $stDiag.summary.volume_count) volume(s)</div></div>
+        <div class="kpi"><div class="k">NTFS Events ($(Esc $stDiag.days_back)d)</div><div class="v $(if([int]$stDiag.summary.ntfs_event_count -gt 0){'warn'}else{'ok'})">$(Esc $stDiag.summary.ntfs_event_count)</div><div class="d">filesystem log entries</div></div>
+        <div class="kpi"><div class="k">Storage Events ($(Esc $stDiag.days_back)d)</div><div class="v $(if([int]$stDiag.summary.storage_event_count -gt 0){'warn'}else{'ok'})">$(Esc $stDiag.summary.storage_event_count)</div><div class="d">disk/controller/volsnap</div></div>
+        <div class="kpi"><div class="k">Total Events</div><div class="v">$(Esc $stDiag.summary.total_events)</div><div class="d">last $(Esc $stDiag.days_back) days</div></div>
+      </section>
+      <h2>Physical Disks, SMART &amp; SSD Life</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Disk</th><th>Status</th><th>Temp</th><th>Power-On</th><th>Uncorr. Read Err</th><th>SSD Remaining Life</th></tr></thead>
+          <tbody>$stDiskRows</tbody>
+        </table>
+      </div>
+      <h2>Disk Response Times &amp; Throughput (Live Sample)</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Disk</th><th class="num">Avg Read</th><th class="num">Avg Write</th><th class="num">Read MB/s</th><th class="num">Write MB/s</th><th class="num">% Time</th><th class="num">Max Queue</th></tr></thead>
+          <tbody>$stPerfRows</tbody>
+        </table>
+      </div>
+      <h2>Partitions &amp; Filesystems</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Volume</th><th>FS</th><th class="num">Size</th><th class="num">Free</th><th class="num">Free %</th><th>Health</th></tr></thead>
+          <tbody>$stVolRows</tbody>
+        </table>
+      </div>
+      <h2>NTFS &amp; Storage Reliability Events (last $(Esc $stDiag.days_back) days)</h2>
+      <div class="card" style="padding:0;overflow:hidden;">
+        <table class="mini">
+          <thead><tr><th>Time</th><th>Provider</th><th class="num">ID</th><th>Message</th></tr></thead>
+          <tbody>$stEvtRows</tbody>
+        </table>
+      </div>
+"@
+}
+
 $networkExposureSection = ''
 if ($ne) {
     $neFlagRows = if (@($ne.flagged_listeners).Count -gt 0) {
@@ -1096,6 +1178,7 @@ $html = @"
   #tab-findings:checked ~ label[for="tab-findings"],
   #tab-checks:checked ~ label[for="tab-checks"],
   #tab-netdiag:checked ~ label[for="tab-netdiag"],
+  #tab-storage:checked ~ label[for="tab-storage"],
   #tab-network:checked ~ label[for="tab-network"],
   #tab-security:checked ~ label[for="tab-security"],
   #tab-compare:checked ~ label[for="tab-compare"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
@@ -1104,6 +1187,7 @@ $html = @"
   #tab-findings:checked ~ #panel-findings,
   #tab-checks:checked ~ #panel-checks,
   #tab-netdiag:checked ~ #panel-netdiag,
+  #tab-storage:checked ~ #panel-storage,
   #tab-network:checked ~ #panel-network,
   #tab-security:checked ~ #panel-security,
   #tab-compare:checked ~ #panel-compare { display:block; }
@@ -1271,7 +1355,7 @@ $html = @"
     <input class="tab-radio" type="radio" name="tab" id="tab-findings">
     <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-checks">
-    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
+    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($storageDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-storage`">`n    <label class=`"tab-lbl`" for=`"tab-storage`">Storage</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
     <div class="tab-bar-line"></div>
 
     <div class="tab-panel" id="panel-overview">
@@ -1351,6 +1435,11 @@ $auditFindingsSection
 
     <div class="tab-panel" id="panel-netdiag">
 $netDiagSection
+    </div>
+"@ } else { '' })$(if ($storageDiagSection) { @"
+
+    <div class="tab-panel" id="panel-storage">
+$storageDiagSection
     </div>
 "@ } else { '' })$(if ($networkExposureSection) { @"
 

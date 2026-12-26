@@ -83,6 +83,7 @@ try {
         audit_extended         = 'pending'
         audit_health_metrics   = 'pending'
         audit_network_diag     = 'pending'
+        audit_storage          = 'pending'
         audit_disk_space     = if ($IncludeDiskSpace) { 'pending' } else { 'skipped' }
         audit_drivers          = if ($IncludeDrivers)         { 'pending' } else { 'skipped' }
         diagnose_disk          = if ($IncludeDiskDiag)        { 'pending' } else { 'skipped' }
@@ -137,6 +138,14 @@ try {
     if (Test-Path -LiteralPath $netDiagJsonPath) {
         $netDiagObj = [IO.File]::ReadAllText($netDiagJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
         Remove-Item -LiteralPath $netDiagJsonPath -Force -ErrorAction SilentlyContinue
+    }
+
+    $storageJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_storage_${runId}.json"
+    $null = Invoke-ReadOnlyCheck -StepName 'audit_storage' -ScriptFile 'audit-storage.ps1' -ArgsMap @{ DaysBack = $DaysBack; JsonOut = $storageJsonPath }
+    $storageObj = $null
+    if (Test-Path -LiteralPath $storageJsonPath) {
+        $storageObj = [IO.File]::ReadAllText($storageJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        Remove-Item -LiteralPath $storageJsonPath -Force -ErrorAction SilentlyContinue
     }
 
     if ($IncludeDiskSpace) { $null = Invoke-ReadOnlyCheck -StepName 'audit_disk_space' -ScriptFile 'audit-disk-space.ps1' }
@@ -400,6 +409,7 @@ try {
         steps             = $steps
         health_metrics    = $hmObj
         network_diag      = $netDiagObj
+        storage_diag      = $storageObj
         network_exposure  = $netExpObj
         security_config   = $secCfgObj
         manifest_path     = $manifestPath
