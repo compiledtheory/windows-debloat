@@ -371,7 +371,20 @@ try {
     }
     [IO.File]::WriteAllText($payloadPath, ($payload | ConvertTo-Json -Depth 7), (New-Object Text.UTF8Encoding($false)))
 
+    $historyScript = Join-Path $PSScriptRoot 'manage-history.ps1'
+    $historyPath = Join-Path $RunsDir "history_${safeTarget}.json"
+    if (Test-Path -LiteralPath $historyScript) {
+        try {
+            $uuidVal = if ($cs) { $cs.UUID } else { $null }
+            $histOut = & $historyScript -Action add -Kind 'audit-only' -AuditPayloadPath $payloadPath -RunsDir $RunsDir -HistoryPath $historyPath -MachineUuid $uuidVal
+            Write-Output $histOut
+        } catch {
+            Write-Output "[WARN] Failed to record history snapshot: $($_.Exception.Message)"
+        }
+    }
+
     $genArgs = @{ AuditOnly = $true; AuditPayloadPath = $payloadPath }
+    if (Test-Path -LiteralPath $historyPath) { $genArgs['HistoryPath'] = $historyPath }
     if ($OutPath) { $genArgs['OutPath'] = $OutPath }
     $genOut = & (Join-Path $PSScriptRoot 'generate-report.ps1') @genArgs
     Write-Output $genOut

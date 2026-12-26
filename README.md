@@ -40,7 +40,7 @@ ssh -O exit -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
 
 ### As an Agent Skill
 
-Clone into your skills directory (e.g., `~/.gemini/config/skills/windows-debloat`). The agent follows [SKILL.md](./SKILL.md): asks **mode first** (Local / Remote / Audit-Only), audits before changing anything, saves a resumable manifest, and waits for approval.
+Clone into your skills directory (e.g., `~/.gemini/config/skills/windows-debloat`). The agent follows [SKILL.md](./SKILL.md): asks **local or remote**, whether to run **audit-only**, audits before changing anything, saves a resumable manifest, and waits for approval.
 
 ## Safety Boundaries
 

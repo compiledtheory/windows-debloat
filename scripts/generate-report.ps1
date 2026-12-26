@@ -18,6 +18,8 @@ param(
 
     [string]$AuditPayloadPath,
 
+    [string]$HistoryPath,
+
     [switch]$AuditOnly,
 
     [string]$OutPath
@@ -66,6 +68,34 @@ if ($HealthMetricsPath) {
 
 $isCombined  = ($null -ne $m) -and ($null -ne $ap) -and (-not $AuditOnly.IsPresent)
 $isAuditOnly = $AuditOnly.IsPresent -or ($null -eq $m)
+
+# Load run history snapshots (explicit -HistoryPath or auto-discovered beside manifest/payload)
+$historySnapshots = @()
+$effHistPath = $null
+if ($HistoryPath) {
+    $effHistPath = Resolve-FsPath $HistoryPath
+} else {
+    $baseDir = if ($ManifestPath) { Split-Path -Parent $ManifestPath } elseif ($AuditPayloadPath) { Split-Path -Parent $AuditPayloadPath } else { $null }
+    $baseHost = if ($m -and $m.target) { [string]$m.target } elseif ($ap -and $ap.hostname) { [string]$ap.hostname } elseif ($hm -and $hm.hostname) { [string]$hm.hostname } else { $null }
+    if ($baseDir -and $baseHost) {
+        $safeHistHost = ($baseHost -replace '[^a-zA-Z0-9._-]', '_')
+        $candHist = Join-Path $baseDir "history_${safeHistHost}.json"
+        if (Test-Path -LiteralPath $candHist) { $effHistPath = $candHist }
+    }
+}
+if ($effHistPath -and (Test-Path -LiteralPath $effHistPath)) {
+    try {
+        $hRaw = [IO.File]::ReadAllText($effHistPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        $hAll = if ($hRaw -is [array]) { @($hRaw) } elseif ($hRaw.PSObject.Properties['snapshots']) { @($hRaw.snapshots) } else { @($hRaw) }
+        $targetUuid = if ($m -and $m.machine_id -and $m.machine_id.bios_uuid) { [string]$m.machine_id.bios_uuid } else { $null }
+        if ($targetUuid) {
+            $hAll = @($hAll | Where-Object { (-not $_.machine_id.bios_uuid) -or ([string]$_.machine_id.bios_uuid -eq $targetUuid) })
+        }
+        $historySnapshots = @($hAll | Sort-Object { [string]$_.timestamp })
+    } catch {
+        $historySnapshots = @()
+    }
+}
 
 function Get-UniqueReportPath([string]$Directory, [string]$BaseName) {
     $candidate = Join-Path $Directory "${BaseName}_report.html"
@@ -568,6 +598,108 @@ $($stepPills.ToString())
 "@
 } else { '' }
 
+function Format-CmpDelta($prevVal, $currVal, [string]$Unit, [string]$Better) {
+    if ($null -eq $prevVal -or $null -eq $currVal) { return '<span class="muted">&mdash;</span>' }
+    $d = [math]::Round(([double]$currVal - [double]$prevVal), 1)
+    if ($d -eq 0) { return "<span class=`"muted`">0 $Unit</span>" }
+    $sign = if ($d -gt 0) { '+' } else { '' }
+    $cls = if ($Better -eq 'higher') {
+        if ($d -gt 0) { 'ok' } else { 'warn' }
+    } elseif ($Better -eq 'lower') {
+        if ($d -lt 0) { 'ok' } else { 'warn' }
+    } else { 'muted' }
+    return "<span class=`"$cls`" style=`"font-weight:600;`">${sign}${d} $Unit</span>"
+}
+
+function Format-CmpVal($val, [string]$Unit) {
+    if ($null -eq $val) { return '&mdash;' }
+    return "$val $Unit".Trim()
+}
+
+$compareSection = ''
+if ($historySnapshots.Count -gt 0) {
+    $cmpRowsSb = New-Object Text.StringBuilder
+    if ($historySnapshots.Count -ge 2) {
+        $prevSnap = $historySnapshots[$historySnapshots.Count - 2]
+        $currSnap = $historySnapshots[$historySnapshots.Count - 1]
+        $pm = $prevSnap.metrics
+        $cm = $currSnap.metrics
+        $prevLbl = try { ([datetime]$prevSnap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { [string]$prevSnap.timestamp }
+        $currLbl = try { ([datetime]$currSnap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { [string]$currSnap.timestamp }
+
+        $metricDefs = @(
+            @{ Label = 'Health Score';         Key = 'health_score';            Unit = 'pts'; Better = 'higher' }
+            @{ Label = 'Free RAM';             Key = 'free_ram_mb';             Unit = 'MB';  Better = 'higher' }
+            @{ Label = 'Memory Commit';        Key = 'commit_pct';              Unit = '%';   Better = 'lower'  }
+            @{ Label = 'Idle CPU Avg';         Key = 'idle_cpu_avg_pct';        Unit = '%';   Better = 'lower'  }
+            @{ Label = 'Idle CPU Peak';        Key = 'idle_cpu_peak_pct';       Unit = '%';   Better = 'lower'  }
+            @{ Label = 'Free C: Space';        Key = 'c_free_gb';               Unit = 'GB';  Better = 'higher' }
+            @{ Label = 'Free C: %';            Key = 'c_free_pct';              Unit = '%';   Better = 'higher' }
+            @{ Label = 'Boot Time';            Key = 'boot_time_s';             Unit = 's';   Better = 'lower'  }
+            @{ Label = 'Post-Boot Time';       Key = 'post_boot_s';             Unit = 's';   Better = 'lower'  }
+            @{ Label = 'App Crashes';          Key = 'app_crashes';             Unit = '';    Better = 'lower'  }
+            @{ Label = 'Unexpected Shutdowns'; Key = 'unexpected_shutdowns';    Unit = '';    Better = 'lower'  }
+            @{ Label = 'WHEA Errors';          Key = 'whea_errors';             Unit = '';    Better = 'lower'  }
+            @{ Label = 'Battery Capacity';     Key = 'battery_full_charge_mwh'; Unit = 'mWh'; Better = 'higher' }
+        )
+        $diffRows = New-Object Text.StringBuilder
+        foreach ($md in $metricDefs) {
+            $pv = if ($pm.PSObject.Properties[$md.Key]) { $pm.PSObject.Properties[$md.Key].Value } else { $null }
+            $cv = if ($cm.PSObject.Properties[$md.Key]) { $cm.PSObject.Properties[$md.Key].Value } else { $null }
+            if ($null -eq $pv -and $null -eq $cv) { continue }
+            $dHtml = Format-CmpDelta $pv $cv $md.Unit $md.Better
+            [void]$diffRows.AppendLine("<tr><td><strong>$(Esc $md.Label)</strong></td><td class=`"num muted`">$(Format-CmpVal $pv $md.Unit)</td><td class=`"num`">$(Format-CmpVal $cv $md.Unit)</td><td class=`"num`">$dHtml</td></tr>")
+        }
+        [void]$cmpRowsSb.AppendLine(@"
+      <h2>Latest vs. Previous Run <span>$(Esc $prevSnap.kind) ($prevLbl) &rarr; $(Esc $currSnap.kind) ($currLbl)</span></h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Metric</th><th class="num">Previous</th><th class="num">Latest</th><th class="num">Delta</th></tr></thead>
+          <tbody>
+$($diffRows.ToString())
+          </tbody>
+        </table>
+      </div>
+"@)
+    } else {
+        [void]$cmpRowsSb.AppendLine('<div class="notice"><strong>Baseline saved.</strong> Run another audit or debloat later to see side-by-side deltas here.</div>')
+    }
+
+    $histRows = New-Object Text.StringBuilder
+    $revSnaps = @($historySnapshots)
+    [array]::Reverse($revSnaps)
+    foreach ($sn in $revSnaps) {
+        $sm = $sn.metrics
+        $tsStr = try { ([datetime]$sn.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { [string]$sn.timestamp }
+        $kindCls = switch ([string]$sn.kind) {
+            'debloat-after'  { 'ok' }
+            'debloat-before' { 'warn' }
+            default          { 'muted' }
+        }
+        $scVal   = if ($null -ne $sm.health_score)     { "$($sm.health_score)" } else { '&mdash;' }
+        $ramVal  = if ($null -ne $sm.free_ram_mb)      { "$($sm.free_ram_mb) MB" } else { '&mdash;' }
+        $comVal  = if ($null -ne $sm.commit_pct)       { "$($sm.commit_pct)%" } else { '&mdash;' }
+        $cpuVal  = if ($null -ne $sm.idle_cpu_avg_pct) { "$($sm.idle_cpu_avg_pct)%" } else { '&mdash;' }
+        $diskVal = if ($null -ne $sm.c_free_gb)        { "$($sm.c_free_gb) GB" } else { '&mdash;' }
+        $bootVal = if ($null -ne $sm.boot_time_s)      { "$($sm.boot_time_s)s" } else { '&mdash;' }
+        $crVal   = if ($null -ne $sm.app_crashes)      { "$($sm.app_crashes)" } else { '&mdash;' }
+        [void]$histRows.AppendLine("<tr><td>$tsStr</td><td><span class=`"$kindCls`" style=`"font-weight:600;`">$(Esc $sn.kind)</span></td><td class=`"num`">$scVal</td><td class=`"num`">$ramVal</td><td class=`"num`">$comVal</td><td class=`"num`">$cpuVal</td><td class=`"num`">$diskVal</td><td class=`"num`">$bootVal</td><td class=`"num`">$crVal</td></tr>")
+    }
+
+    $compareSection = @"
+$($cmpRowsSb.ToString())
+      <h2>Run History ($($historySnapshots.Count) saved snapshots)</h2>
+      <div class="card" style="padding:0;overflow:hidden;">
+        <table class="mini">
+          <thead><tr><th>Date</th><th>Snapshot</th><th class="num">Score</th><th class="num">Free RAM</th><th class="num">Commit</th><th class="num">Idle CPU</th><th class="num">C: Free</th><th class="num">Boot</th><th class="num">Crashes</th></tr></thead>
+          <tbody>
+$($histRows.ToString())
+          </tbody>
+        </table>
+      </div>
+"@
+}
+
 $html = @"
 <!DOCTYPE html>
 <html lang="en">
@@ -605,11 +737,13 @@ $html = @"
   #tab-overview:checked ~ label[for="tab-overview"],
   #tab-perf:checked ~ label[for="tab-perf"],
   #tab-findings:checked ~ label[for="tab-findings"],
-  #tab-checks:checked ~ label[for="tab-checks"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
+  #tab-checks:checked ~ label[for="tab-checks"],
+  #tab-compare:checked ~ label[for="tab-compare"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
   #tab-overview:checked ~ #panel-overview,
   #tab-perf:checked ~ #panel-perf,
   #tab-findings:checked ~ #panel-findings,
-  #tab-checks:checked ~ #panel-checks { display:block; }
+  #tab-checks:checked ~ #panel-checks,
+  #tab-compare:checked ~ #panel-compare { display:block; }
   .ov-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
   .ov-grid > div { display:flex; flex-direction:column; }
   .ov-grid > div > .card { flex:1; }
@@ -774,7 +908,7 @@ $html = @"
     <input class="tab-radio" type="radio" name="tab" id="tab-findings">
     <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-checks">
-    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>
+    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
     <div class="tab-bar-line"></div>
 
     <div class="tab-panel" id="panel-overview">
@@ -850,7 +984,12 @@ $auditFindingsSection
         <div class="card"><div class="card-head"><h3>Warnings</h3><span class="chip">$(@($ap.warnings).Count)</span></div><ul class="clean">$(if(@($ap.warnings).Count -gt 0){(@($ap.warnings)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
         <div class="card"><div class="card-head"><h3>Unavailable Metrics</h3><span class="chip">$(@($ap.unavailable_metrics).Count)</span></div><ul class="clean">$(if($ap.unavailable_metrics -and @($ap.unavailable_metrics).Count -gt 0){(@($ap.unavailable_metrics)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
       </div>
+    </div>$(if ($compareSection) { @"
+
+    <div class="tab-panel" id="panel-compare">
+$compareSection
     </div>
+"@ } else { '' })
   </div>
 "@
   } else {
@@ -876,6 +1015,7 @@ $beforeAfterSection
     </div>
   </div>
 $healthMetricsSection
+$compareSection
 $notesSection
 $stepsSection
 "@

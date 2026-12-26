@@ -64,19 +64,21 @@ git -C "<skill-dir>" status --porcelain
 2. **Execution mode** (unless already specified by the user):
    - **Local Mode (Current PC):** Runs PowerShell scripts directly in elevated PowerShell on this machine. Skip **Step 1** (mark `openssh_setup` as `skipped`).
    - **Remote Mode (SSH):** Runs against another Windows PC over plain SSH. Follow **Step 1** and [references/ssh-setup.md](./references/ssh-setup.md).
-   - **Audit-Only Mode (Read-Only):** Requires explicit `-AuditOnly` via `run-audit-only.ps1` (sets `WINDEBLOAT_AUDIT_ONLY=1` to block all mutating/backup scripts and writes a standalone tabbed HTML report).
-3. **Optional analyses:**
+3. **Audit-Only option (separate from Local/Remote):** Ask whether the user wants a **read-only Audit-Only run** (works in either Local or Remote Mode via `run-audit-only.ps1 -AuditOnly`, which sets `WINDEBLOAT_AUDIT_ONLY=1` to block all mutating/backup scripts).
+4. **Optional analyses:**
    - **Targeted Disk-Space Analysis (`audit-disk-space.ps1`)** — largest folders, game/browser/GPU caches, `hiberfil.sys`, Recycle Bin, Shadow Storage, files > 500 MB.
    - **Driver Health & Age Analysis (`audit-drivers.ps1`)** — errored PnP devices (`ConfigManagerErrorCode != 0`), unsigned drivers, outdated key drivers (> 3 yrs), Event Log errors.
    - **100% Disk Diagnostic (`diagnose-disk.ps1`)** — live per-process disk I/O, pagefile pressure, Defender state, SMART/NTFS errors.
-   - **Deep Health Metrics (`audit-health-metrics.ps1`)** — memory pressure, idle CPU window, 30-day reliability crashes, laptop battery health.
-4. **Create or resume the manifest** (using the chosen `-Mode`):
-   ```powershell
-   # New run (replace 'local' with 'remote' for Remote Mode)
-   .\scripts\manage-manifest.ps1 -Action new -Mode <local|remote> -Target <target>
-   # Resume existing run
-   .\scripts\manage-manifest.ps1 -Action resume -ManifestPath .\runs\<file>.json
-   ```
+   - *(Note: `audit-health-metrics.ps1` always runs in both standard and audit-only runs so every run is comparable.)*
+5. **Create or resume the manifest** (using the chosen `-Mode`):
+   - **Audit-Only runs:** Skip `manage-manifest.ps1 -Action new` — `run-audit-only.ps1` creates its own `audit-only` manifest automatically.
+   - **Standard runs:**
+     ```powershell
+     # New run (replace 'local' with 'remote' for Remote Mode)
+     .\scripts\manage-manifest.ps1 -Action new -Mode <local|remote> -Target <target>
+     # Resume existing run
+     .\scripts\manage-manifest.ps1 -Action resume -ManifestPath .\runs\<file>.json
+     ```
    See [references/manifest-schema.md](./references/manifest-schema.md) for schema and completion rules.
 
 ---
@@ -84,7 +86,8 @@ git -C "<skill-dir>" status --porcelain
 ## Step 1: Remote OpenSSH Setup & Connection (Remote Mode Only)
 
 Skip this step in **Local Mode**. For **Remote Mode**, load and follow [references/ssh-setup.md](./references/ssh-setup.md):
-- Target PC bootstrap: `Add-WindowsCapability` (preferred) or GitHub Win32-OpenSSH MSI (with mandatory Authenticode signature + SHA-256 check before install).
+- **Audit-Only rule:** Never install OpenSSH Server automatically during an audit-only run — only connect over SSH if OpenSSH Server is already configured on the target PC.
+- Target PC bootstrap (standard debloat only): `Add-WindowsCapability` (preferred) or GitHub Win32-OpenSSH MSI (with mandatory Authenticode signature + SHA-256 check before install).
 - Controller connection: Linux/macOS `ControlMaster` + [run-remote-ps1.sh](./scripts/run-remote-ps1.sh), or Windows SSH key auth built in a here-string and sent with **`-EncodedCommand`**.
 
 ---
@@ -95,13 +98,14 @@ Run the core audits first, then any user-selected optional analyses (mark declin
 
 1. [audit-system.ps1](./scripts/audit-system.ps1) — Specs, top 15 CPU/RAM processes, disk health, Registry uninstall keys, startup/Run/UWP tasks, scheduled tasks, running services, temp/Startup folders, removable UWP apps, last boot time.
 2. [audit-extended.ps1](./scripts/audit-extended.ps1) — Browser extensions, proxy/`hosts`/DNS hygiene, targeted disk breakdown, Power Plan & Visual FX, RAM/SSD upgrade readiness.
-3. *(Optional)* [diagnose-disk.ps1](./scripts/diagnose-disk.ps1) — Locale-independent live disk I/O, disk-heavy services, pagefile, Defender state, SMART/NTFS errors.
-4. *(Optional)* [audit-disk-space.ps1](./scripts/audit-disk-space.ps1) — Targeted large-folder and safe cache scan (never recursive `C:\`).
-5. *(Optional)* [audit-drivers.ps1](./scripts/audit-drivers.ps1) — Driver health/age/errors. Never auto-uninstall working drivers; only install official Microsoft Update drivers via [update-drivers.ps1](./scripts/update-drivers.ps1) after `-DryRun` approval (checks `BatteryStatus.PowerOnline` before `-IncludeFirmware`).
-6. *(Optional)* [audit-health-metrics.ps1](./scripts/audit-health-metrics.ps1) — Memory pressure, idle CPU (`-CpuSampleSeconds`), 30-day reliability (`-DaysBack`, baseline context only), laptop battery health. Pass `-JsonOut` to feed `generate-report.ps1 -HealthMetricsPath`.
-7. **Audit-Only shortcut:** If the user chose Audit-Only Mode, run:
+3. [audit-health-metrics.ps1](./scripts/audit-health-metrics.ps1) — **Always run in both normal and audit-only modes** so every run captures identical baseline metrics (memory pressure, commit %, idle CPU, 30-day reliability crashes, laptop battery health, boot duration). Save `-JsonOut runs/<target>_<run_id>_metrics_before.json`.
+4. *(Optional)* [diagnose-disk.ps1](./scripts/diagnose-disk.ps1) — Locale-independent live disk I/O, disk-heavy services, pagefile, Defender state, SMART/NTFS errors.
+5. *(Optional)* [audit-disk-space.ps1](./scripts/audit-disk-space.ps1) — Targeted large-folder and safe cache scan (never recursive `C:\`).
+6. *(Optional)* [audit-drivers.ps1](./scripts/audit-drivers.ps1) — Driver health/age/errors. Never auto-uninstall working drivers; only install official Microsoft Update drivers via [update-drivers.ps1](./scripts/update-drivers.ps1) after `-DryRun` approval (checks `BatteryStatus.PowerOnline` before `-IncludeFirmware`).
+7. **Audit-Only shortcut:** If the user chose Audit-Only, run `run-audit-only.ps1` appending **only** the optional flags the user selected (`-IncludeDiskSpace`, `-IncludeDrivers`, `-IncludeDiskDiag`):
    ```powershell
-   .\scripts\run-audit-only.ps1 -AuditOnly -IncludeDiskSpace -IncludeDrivers -IncludeDiskDiag -CpuSampleSeconds 30 -DaysBack 30
+   .\scripts\run-audit-only.ps1 -AuditOnly -CpuSampleSeconds 30 -DaysBack 30
+   # Add only user-selected flags, e.g.: -IncludeDiskSpace -IncludeDrivers -IncludeDiskDiag
    ```
    and skip directly to reporting (do **not** run Steps 3–5).
 
@@ -111,7 +115,10 @@ Run the core audits first, then any user-selected optional analyses (mark declin
 
 ## Step 3: Draft & Approve the Cleanup Plan
 
-1. Assign an **internal, relative 0–100 heuristic health score** (start at 100, deduct consistently before & after for `C:` headroom < 15–20%, temp buildup, startup/task clutter, active PUP/OEM/telemetry hogs, and errored PnP/Event Log errors) and record `metrics.before` in the manifest.
+1. Assign an **internal, relative 0–100 heuristic health score** (start at 100, deduct consistently before & after for `C:` headroom < 15–20%, temp buildup, startup/task clutter, active PUP/OEM/telemetry hogs, and errored PnP/Event Log errors), record `metrics.before` in the manifest, and save the comparable **before** snapshot via [manage-history.ps1](./scripts/manage-history.ps1):
+   ```powershell
+   .\scripts\manage-history.ps1 -Action add -Kind debloat-before -ManifestPath .\runs\<file>.json -HealthMetricsPath .\runs\<target>_<run_id>_metrics_before.json -HealthScore <score> -CFreeGb <gb> -CFreePct <pct>
+   ```
 2. Save the machine-specific plan to `runs/<target>_<run_id>_plan.md`, separating:
    - **Universally Beneficial** (PUPs/scareware, telemetry/`DiagTrack`, Delivery Optimization P2P, temp cleanup)
    - **Workload / Hardware-Dependent (Opt-In)** (`SysMain` only on HDDs, `WSearch` on struggling HDDs, `OneDrive` auto-start, Defender 15% idle-only throttling vs. defaults)
@@ -143,9 +150,12 @@ Load [references/cleanup-reference.md](./references/cleanup-reference.md) for th
 
 ## Step 6: Verify, Report & Close Out
 
-1. Re-check free RAM, free `C:` space, top processes, Defender RTP, and remaining flagged services/tasks.
-2. Record `metrics.after`, mark `verify_health = done` only if all checks passed, and enforce completion semantics (`status = "completed"` only when zero non-skipped steps are `failed`, `interrupted`, or unresolved `in_progress`).
-3. **Generate the HTML report** via [generate-report.ps1](./scripts/generate-report.ps1):
+1. Re-run [audit-health-metrics.ps1](./scripts/audit-health-metrics.ps1) (`-JsonOut runs/<target>_<run_id>_metrics_after.json`) and re-check free RAM, free `C:` space, Defender RTP, and remaining flagged services/tasks.
+2. Record `metrics.after`, save the comparable **after** snapshot via [manage-history.ps1](./scripts/manage-history.ps1), mark `verify_health = done` only if all checks passed, and enforce completion semantics (`status = "completed"` only when zero non-skipped steps are `failed`, `interrupted`, or unresolved `in_progress`):
+   ```powershell
+   .\scripts\manage-history.ps1 -Action add -Kind debloat-after -ManifestPath .\runs\<file>.json -HealthMetricsPath .\runs\<target>_<run_id>_metrics_after.json -HealthScore <score> -CFreeGb <gb> -CFreePct <pct>
+   ```
+3. **Generate the HTML report** via [generate-report.ps1](./scripts/generate-report.ps1) (auto-discovers `runs/history_<hostname>.json` to render the **Compare** tab across all saved runs):
    - Standard debloat report: `.\scripts\generate-report.ps1 -ManifestPath <manifest.json> -HealthMetricsPath <metrics.json>`
    - Combined tabbed report (Before/After + all 4 audit-only tabs): add `-AuditPayloadPath <payload.json>` (without `-AuditOnly`).
    - Default output: `Documents\windows-debloat-reports\<manifest_basename>_report.html` (collision-safe; `-OutPath` overrides).
