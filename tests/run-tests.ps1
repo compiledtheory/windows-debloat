@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Modular, non-destructive test runner for windows-debloat scripts.
+    Modular, non-destructive test runner for winspect scripts.
 .DESCRIPTION
     Discovers and executes every *.tests.ps1 module in tests/ using shared helpers
     from TestHelpers.ps1. Use -Filter to run a single suite (e.g. -Filter exclusions).

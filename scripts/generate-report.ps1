@@ -1022,7 +1022,7 @@ $stepsSection
   })
 
   <footer>
-    <span>windows-debloat</span>
+    <span>winspect</span>
     <span>$(Get-Date -Format 'yyyy-MM-dd HH:mm')</span>
   </footer>
 </div>

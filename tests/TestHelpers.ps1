@@ -1,4 +1,4 @@
-# Shared test helpers for windows-debloat test modules (non-destructive).
+# Shared test helpers for winspect test modules (non-destructive).
 $script:Passed = 0
 $script:Failed = 0
 $script:Skipped = 0

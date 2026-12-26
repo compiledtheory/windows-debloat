@@ -1,4 +1,4 @@
-# windows-debloat
+# winspect
 
 A read-first agent skill and PowerShell toolkit for auditing, diagnosing 100% disk usage, and safely debloating Windows 10/11 PCs **locally** or **over plain SSH** — hardened for low-spec hardware (dual-core CPUs, 4 GB RAM, 5400 RPM HDDs).
 
@@ -40,7 +40,7 @@ ssh -O exit -o ControlPath=/tmp/ssh-win-audit.sock <user>@<host>
 
 ### As an Agent Skill
 
-Clone into your skills directory (e.g., `~/.gemini/config/skills/windows-debloat`). The agent follows [SKILL.md](./SKILL.md): asks **local or remote**, whether to run **audit-only**, audits before changing anything, saves a resumable manifest, and waits for approval.
+Clone into your skills directory (e.g., `~/.gemini/config/skills/winspect`). The agent follows [SKILL.md](./SKILL.md): asks **local or remote**, whether to run **audit-only**, audits before changing anything, saves a resumable manifest, and waits for approval.
 
 ## Safety Boundaries
 

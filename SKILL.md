@@ -1,5 +1,5 @@
 ---
-name: windows-debloat
+name: winspect
 description: >-
   Read-only auditing, 100% disk diagnostics, and safe tiered debloating of
   Windows 10/11 PCs (especially low-spec laptops with 4 GB RAM or mechanical

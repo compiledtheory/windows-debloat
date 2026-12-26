@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Creates, lists, inspects, verifies, resumes, and atomically updates windows-debloat run manifests.
+    Creates, lists, inspects, verifies, resumes, and atomically updates winspect run manifests.
 .DESCRIPTION
     Persists per-machine debloat run state in runs/<target>_<run_id>.json with:
     - Per-operation states (pending, in_progress, done, failed, skipped, interrupted) + step_details
