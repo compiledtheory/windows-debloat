@@ -6,7 +6,7 @@ A read-first agent skill and PowerShell toolkit for auditing, diagnosing 100% di
 
 ### Audit-Only Mode (Zero System Changes)
 
-`run-audit-only.ps1` sets `WINDEBLOAT_AUDIT_ONLY=1` to block all backup/cleanup/driver-install scripts and generates a 4-tab standalone HTML report in `Documents\windows-debloat-reports\`.
+`run-audit-only.ps1` sets `WINSPECT_AUDIT_ONLY=1` to block all backup/cleanup/driver-install scripts and generates a 4-tab standalone HTML report in `Documents\winspect-reports\`.
 
 ```powershell
 .\scripts\run-audit-only.ps1 -AuditOnly -IncludeDiskSpace -IncludeDrivers -IncludeDiskDiag -CpuSampleSeconds 30 -DaysBack 30

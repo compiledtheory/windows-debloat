@@ -1,4 +1,4 @@
-#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Universal, built-in Windows Update driver updater (works locally and over SSH).
@@ -35,7 +35,7 @@ param(
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
-if ($env:WINDEBLOAT_AUDIT_ONLY -eq '1') {
+if ($env:WINSPECT_AUDIT_ONLY -eq '1') {
     Write-Output "[ERROR] [AUDIT-ONLY-GUARD] update-drivers.ps1 refused to run while AuditOnly mode is active."
     exit 2
 }

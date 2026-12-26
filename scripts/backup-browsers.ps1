@@ -20,7 +20,7 @@ param(
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
-if ($env:WINDEBLOAT_AUDIT_ONLY -eq '1') {
+if ($env:WINSPECT_AUDIT_ONLY -eq '1') {
     Write-Output "[ERROR] [AUDIT-ONLY-GUARD] backup-browsers.ps1 refused to run while AuditOnly mode is active."
     exit 2
 }

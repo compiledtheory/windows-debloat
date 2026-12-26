@@ -64,7 +64,7 @@ git -C "<skill-dir>" status --porcelain
 2. **Execution mode** (unless already specified by the user):
    - **Local Mode (Current PC):** Runs PowerShell scripts directly in elevated PowerShell on this machine. Skip **Step 1** (mark `openssh_setup` as `skipped`).
    - **Remote Mode (SSH):** Runs against another Windows PC over plain SSH. Follow **Step 1** and [references/ssh-setup.md](./references/ssh-setup.md).
-3. **Audit-Only option (separate from Local/Remote):** Ask whether the user wants a **read-only Audit-Only run** (works in either Local or Remote Mode via `run-audit-only.ps1 -AuditOnly`, which sets `WINDEBLOAT_AUDIT_ONLY=1` to block all mutating/backup scripts).
+3. **Audit-Only option (separate from Local/Remote):** Ask whether the user wants a **read-only Audit-Only run** (works in either Local or Remote Mode via `run-audit-only.ps1 -AuditOnly`, which sets `WINSPECT_AUDIT_ONLY=1` to block all mutating/backup scripts).
 4. **Optional analyses:**
    - **Targeted Disk-Space Analysis (`audit-disk-space.ps1`)** — largest folders, game/browser/GPU caches, `hiberfil.sys`, Recycle Bin, Shadow Storage, files > 500 MB.
    - **Driver Health & Age Analysis (`audit-drivers.ps1`)** — errored PnP devices (`ConfigManagerErrorCode != 0`), unsigned drivers, outdated key drivers (> 3 yrs), Event Log errors.
@@ -158,7 +158,7 @@ Load [references/cleanup-reference.md](./references/cleanup-reference.md) for th
 3. **Generate the HTML report** via [generate-report.ps1](./scripts/generate-report.ps1) (auto-discovers `runs/history_<hostname>.json` to render the **Compare** tab across all saved runs):
    - Standard debloat report: `.\scripts\generate-report.ps1 -ManifestPath <manifest.json> -HealthMetricsPath <metrics.json>`
    - Combined tabbed report (Before/After + all 4 audit-only tabs): add `-AuditPayloadPath <payload.json>` (without `-AuditOnly`).
-   - Default output: `Documents\windows-debloat-reports\<manifest_basename>_report.html` (collision-safe; `-OutPath` overrides).
+   - Default output: `Documents\winspect-reports\<manifest_basename>_report.html` (collision-safe; `-OutPath` overrides).
 4. Flag any timed-out uninstallers for 1-click removal in *Settings → Apps*.
 5. Recommend a **reboot**. For filesystem checks, distinguish `chkdsk C:` (read-only), `chkdsk C: /scan` (online NTFS scan), and `chkdsk C: /f` (offline repair — **only** when corruption requiring offline repair is reported; see [references/cleanup-reference.md](./references/cleanup-reference.md)).
 6. **Delete temporary sensitive backups** (`Desktop\BrowserBackup_*`) only after the user confirms all four checks: (1) Windows boots normally, (2) browsers work, (3) bookmarks are present, and (4) the filesystem is healthy.

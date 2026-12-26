@@ -4,10 +4,10 @@
     Strict, read-only-by-construction Audit-Only orchestrator for Windows 10/11 PCs.
 .DESCRIPTION
     Requires explicit -AuditOnly (never inferred from missing approval).
-    Sets WINDEBLOAT_AUDIT_ONLY=1 so no remediation/backup script can execute.
+    Sets WINSPECT_AUDIT_ONLY=1 so no remediation/backup script can execute.
     Reuses existing read-only diagnostic scripts, writes a separate audit-only
     manifest (zero cleanup/backup steps), and generates a collision-safe standalone
-    HTML report in Documents\windows-debloat-reports\.
+    HTML report in Documents\winspect-reports\.
 .EXAMPLE
     .\run-audit-only.ps1 -AuditOnly
 .EXAMPLE
@@ -37,12 +37,12 @@ if (-not $AuditOnly) {
 }
 
 # 2. Central execution guard: blocks all mutating/backup scripts in this process tree
-$prevAuditEnv = $env:WINDEBLOAT_AUDIT_ONLY
-$env:WINDEBLOAT_AUDIT_ONLY = '1'
+$prevAuditEnv = $env:WINSPECT_AUDIT_ONLY
+$env:WINSPECT_AUDIT_ONLY = '1'
 $script:AuditOnlyActive = $true
 
 function Assert-NotAuditOnly([string]$Operation) {
-    if ($script:AuditOnlyActive -or $env:WINDEBLOAT_AUDIT_ONLY -eq '1') {
+    if ($script:AuditOnlyActive -or $env:WINSPECT_AUDIT_ONLY -eq '1') {
         throw "AUDIT_ONLY_GUARD: Refused mutating operation '$Operation' while -AuditOnly mode is active."
     }
 }
@@ -115,7 +115,7 @@ try {
         }
     }
 
-    $hmJsonPath = Join-Path ([IO.Path]::GetTempPath()) "windebloat_hm_${runId}.json"
+    $hmJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_hm_${runId}.json"
     $null = Invoke-ReadOnlyCheck -StepName 'audit_system' -ScriptFile 'audit-system.ps1'
     $null = Invoke-ReadOnlyCheck -StepName 'audit_extended' -ScriptFile 'audit-extended.ps1'
     $null = Invoke-ReadOnlyCheck -StepName 'audit_health_metrics' -ScriptFile 'audit-health-metrics.ps1' -ArgsMap @{ CpuSampleSeconds = $CpuSampleSeconds; DaysBack = $DaysBack; JsonOut = $hmJsonPath }
@@ -392,5 +392,5 @@ try {
 
     Write-Output ("=== AUDIT_ONLY_DONE | Score={0}/100 | Findings={1} | FailedChecks={2} | No changes made ===" -f $score, $findings.Count, $failedChecks.Count)
 } finally {
-    $env:WINDEBLOAT_AUDIT_ONLY = $prevAuditEnv
+    $env:WINSPECT_AUDIT_ONLY = $prevAuditEnv
 }

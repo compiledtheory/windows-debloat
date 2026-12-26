@@ -2,7 +2,7 @@
 $reportPath = Join-Path $ScriptsDir 'generate-report.ps1'
 Import-ScriptFunctions -Path $reportPath -Names @('Get-UniqueReportPath')
 
-$repDir = Join-Path $TmpRoot 'windows-debloat-reports'
+$repDir = Join-Path $TmpRoot 'winspect-reports'
 New-Item -Path $repDir -ItemType Directory -Force | Out-Null
 
 $p1 = Get-UniqueReportPath -Directory $repDir -BaseName 'PC_1'

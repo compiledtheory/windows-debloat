@@ -115,7 +115,7 @@ if (-not $OutPath) {
         elseif ($env:HOME)   { $docsDir = Join-Path $env:HOME 'Documents' }
         else { throw "Unable to determine Documents directory for default report output; specify -OutPath." }
     }
-    $reportsDir = Join-Path $docsDir 'windows-debloat-reports'
+    $reportsDir = Join-Path $docsDir 'winspect-reports'
     try {
         if (-not (Test-Path -LiteralPath $reportsDir)) {
             New-Item -Path $reportsDir -ItemType Directory -Force | Out-Null
