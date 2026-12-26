@@ -79,9 +79,10 @@ try {
 
     # Separate audit-only manifest: zero cleanup/backup/remediation steps
     $steps = [ordered]@{
-        audit_system         = 'pending'
-        audit_extended       = 'pending'
-        audit_health_metrics = 'pending'
+        audit_system           = 'pending'
+        audit_extended         = 'pending'
+        audit_health_metrics   = 'pending'
+        audit_network_diag     = 'pending'
         audit_disk_space     = if ($IncludeDiskSpace) { 'pending' } else { 'skipped' }
         audit_drivers          = if ($IncludeDrivers)         { 'pending' } else { 'skipped' }
         diagnose_disk          = if ($IncludeDiskDiag)        { 'pending' } else { 'skipped' }
@@ -128,6 +129,14 @@ try {
     if (Test-Path -LiteralPath $hmJsonPath) {
         $hmObj = [IO.File]::ReadAllText($hmJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
         Remove-Item -LiteralPath $hmJsonPath -Force -ErrorAction SilentlyContinue
+    }
+
+    $netDiagJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_netdiag_${runId}.json"
+    $null = Invoke-ReadOnlyCheck -StepName 'audit_network_diag' -ScriptFile 'audit-network-diag.ps1' -ArgsMap @{ JsonOut = $netDiagJsonPath }
+    $netDiagObj = $null
+    if (Test-Path -LiteralPath $netDiagJsonPath) {
+        $netDiagObj = [IO.File]::ReadAllText($netDiagJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        Remove-Item -LiteralPath $netDiagJsonPath -Force -ErrorAction SilentlyContinue
     }
 
     if ($IncludeDiskSpace) { $null = Invoke-ReadOnlyCheck -StepName 'audit_disk_space' -ScriptFile 'audit-disk-space.ps1' }
@@ -390,6 +399,7 @@ try {
         failed_checks     = $failedChecks
         steps             = $steps
         health_metrics    = $hmObj
+        network_diag      = $netDiagObj
         network_exposure  = $netExpObj
         security_config   = $secCfgObj
         manifest_path     = $manifestPath

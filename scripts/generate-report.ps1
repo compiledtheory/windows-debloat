@@ -18,6 +18,8 @@ param(
 
     [string]$AuditPayloadPath,
 
+    [string]$NetworkDiagPath,
+
     [string]$NetworkExposurePath,
 
     [string]$SecurityConfigPath,
@@ -70,6 +72,17 @@ if ($HealthMetricsPath) {
     $hm = [IO.File]::ReadAllText($HealthMetricsPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
 } elseif ($ap -and $ap.health_metrics) {
     $hm = $ap.health_metrics
+}
+
+$netDiag = $null
+if ($NetworkDiagPath) {
+    $NetworkDiagPath = Resolve-FsPath $NetworkDiagPath
+    if (-not (Test-Path -LiteralPath $NetworkDiagPath)) {
+        throw "Network diagnostics JSON not found: $NetworkDiagPath"
+    }
+    $netDiag = [IO.File]::ReadAllText($NetworkDiagPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+} elseif ($ap -and $ap.PSObject.Properties['network_diag'] -and $ap.network_diag) {
+    $netDiag = $ap.network_diag
 }
 
 $ne = $null
@@ -684,6 +697,75 @@ $($rows.ToString())
 "@
 }
 
+$netDiagSection = ''
+if ($netDiag) {
+    $ndStatus = [string]$netDiag.diagnosis.status
+    $ndCls = if ($ndStatus -eq 'Healthy') { 'ok' } elseif ($ndStatus -match 'Degradation|ICMP|DNS') { 'warn' } else { 'fail' }
+    $ndGwTxt  = if ($null -ne $netDiag.gateway_ping.avg_ms) { "$($netDiag.gateway_ping.avg_ms) ms" } else { 'N/A' }
+    $ndExtTxt = if ($null -ne $netDiag.external_ping.avg_ms) { "$($netDiag.external_ping.avg_ms) ms" } else { 'N/A' }
+    $ndDnsTxt = if ($null -ne $netDiag.dns_avg_ms) { "$($netDiag.dns_avg_ms) ms" } else { 'Failed' }
+
+    $ndAdapterRows = if (@($netDiag.adapters).Count -gt 0) {
+        (@($netDiag.adapters) | ForEach-Object {
+            "<tr><td><strong>$(Esc $_.alias)</strong><div class=`"muted`" style=`"font-size:0.74rem;`">$(Esc $_.description)</div></td><td class=`"muted`">$(Esc $_.link_speed)</td><td>$(Esc $_.ipv4)</td><td class=`"muted`">$(Esc $_.gateway)</td><td class=`"muted`">$(Esc $_.dns)</td><td>$(Esc $_.profile)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="6" class="muted">No active adapters.</td></tr>' }
+
+    $ndDnsRows = if (@($netDiag.dns_tests).Count -gt 0) {
+        (@($netDiag.dns_tests) | ForEach-Object {
+            $dCls = if ($_.ok) { 'ok' } else { 'fail' }
+            "<tr><td><strong>$(Esc $_.name)</strong></td><td><span class=`"$dCls`">$(if($_.ok){'OK'}else{'Failed'})</span></td><td class=`"num`">$(Esc $_.latency_ms) ms</td><td class=`"muted`">$(Esc $_.ip)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="4" class="muted">None run.</td></tr>' }
+
+    $ndTcpRows = if (@($netDiag.tcp_states).Count -gt 0) {
+        (@($netDiag.tcp_states) | ForEach-Object {
+            "<tr><td><strong>$(Esc $_.state)</strong></td><td class=`"num`">$(Esc $_.count)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="2" class="muted">Unavailable</td></tr>' }
+
+    $ndWifiHtml = if ($netDiag.wifi) {
+        "<div class=`"card`"><div class=`"card-head`"><h3>Wi-Fi Signal</h3><span class=`"chip`">$(Esc $netDiag.wifi.signal_pct)%</span></div><ul class=`"clean`"><li><strong>SSID:</strong> $(Esc $netDiag.wifi.ssid)</li><li><strong>Radio:</strong> $(Esc $netDiag.wifi.radio_type)</li><li><strong>Channel:</strong> $(Esc $netDiag.wifi.channel)</li></ul></div>"
+    } else {
+        "<div class=`"card`"><div class=`"card-head`"><h3>Wi-Fi Signal</h3><span class=`"chip`">N/A</span></div><ul class=`"clean`"><li class=`"muted`">No active Wi-Fi interface detected.</li></ul></div>"
+    }
+
+    $ndProxyTxt = if ($netDiag.proxy.enabled -or $netDiag.proxy.auto_config_url) {
+        "Enabled (Server: $(Esc $netDiag.proxy.server) | PAC: $(Esc $netDiag.proxy.auto_config_url))"
+    } else { 'Direct (no system proxy)' }
+
+    $ndAnomHtml = if (@($netDiag.anomalies).Count -gt 0) {
+        (@($netDiag.anomalies) | ForEach-Object { "<li class=`"warn`">$(Esc $_)</li>" }) -join "`n"
+    } else { '<li class="muted">No anomalies detected.</li>' }
+
+    $netDiagSection = @"
+      <div class="notice"><strong class="$ndCls">Diagnosis: $(Esc $ndStatus)</strong> &mdash; $(Esc $netDiag.diagnosis.detail)</div>
+      <section class="kpis">
+        <div class="kpi"><div class="k">Gateway ($(Esc $netDiag.gateway_ping.target))</div><div class="v">$ndGwTxt</div><div class="d">$(Esc $netDiag.gateway_ping.loss_pct)% loss</div></div>
+        <div class="kpi"><div class="k">External ($(Esc $netDiag.external_ping.target))</div><div class="v">$ndExtTxt</div><div class="d">$(Esc $netDiag.external_ping.loss_pct)% loss</div></div>
+        <div class="kpi"><div class="k">DNS Avg</div><div class="v">$ndDnsTxt</div><div class="d">$(@($netDiag.dns_tests).Count) test(s)</div></div>
+        <div class="kpi"><div class="k">Anomalies</div><div class="v $(if(@($netDiag.anomalies).Count -gt 0){'warn'}else{'ok'})">$(@($netDiag.anomalies).Count)</div><div class="d">$ndProxyTxt</div></div>
+      </section>
+      <h2>Active Network Adapters ($(@($netDiag.adapters).Count))</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Adapter</th><th>Speed</th><th>IPv4</th><th>Gateway</th><th>DNS</th><th>Profile</th></tr></thead>
+          <tbody>$ndAdapterRows</tbody>
+        </table>
+      </div>
+      <div class="grid-3" style="margin-bottom:16px;">
+        <div class="card" style="padding:0;overflow:hidden;">
+          <table class="mini"><thead><tr><th>DNS Test</th><th>Status</th><th class="num">Latency</th><th>IP</th></tr></thead><tbody>$ndDnsRows</tbody></table>
+        </div>
+        <div class="card" style="padding:0;overflow:hidden;">
+          <table class="mini"><thead><tr><th>TCP State</th><th class="num">Count</th></tr></thead><tbody>$ndTcpRows</tbody></table>
+        </div>
+        $ndWifiHtml
+      </div>
+      <div class="card"><div class="card-head"><h3>Configuration Anomalies</h3><span class="chip">$(@($netDiag.anomalies).Count)</span></div><ul class="clean">$ndAnomHtml</ul></div>
+"@
+}
+
 $networkExposureSection = ''
 if ($ne) {
     $neFlagRows = if (@($ne.flagged_listeners).Count -gt 0) {
@@ -1013,6 +1095,7 @@ $html = @"
   #tab-perf:checked ~ label[for="tab-perf"],
   #tab-findings:checked ~ label[for="tab-findings"],
   #tab-checks:checked ~ label[for="tab-checks"],
+  #tab-netdiag:checked ~ label[for="tab-netdiag"],
   #tab-network:checked ~ label[for="tab-network"],
   #tab-security:checked ~ label[for="tab-security"],
   #tab-compare:checked ~ label[for="tab-compare"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
@@ -1020,6 +1103,7 @@ $html = @"
   #tab-perf:checked ~ #panel-perf,
   #tab-findings:checked ~ #panel-findings,
   #tab-checks:checked ~ #panel-checks,
+  #tab-netdiag:checked ~ #panel-netdiag,
   #tab-network:checked ~ #panel-network,
   #tab-security:checked ~ #panel-security,
   #tab-compare:checked ~ #panel-compare { display:block; }
@@ -1187,7 +1271,7 @@ $html = @"
     <input class="tab-radio" type="radio" name="tab" id="tab-findings">
     <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-checks">
-    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
+    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
     <div class="tab-bar-line"></div>
 
     <div class="tab-panel" id="panel-overview">
@@ -1263,7 +1347,12 @@ $auditFindingsSection
         <div class="card"><div class="card-head"><h3>Warnings</h3><span class="chip">$(@($ap.warnings).Count)</span></div><ul class="clean">$(if(@($ap.warnings).Count -gt 0){(@($ap.warnings)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
         <div class="card"><div class="card-head"><h3>Unavailable Metrics</h3><span class="chip">$(@($ap.unavailable_metrics).Count)</span></div><ul class="clean">$(if($ap.unavailable_metrics -and @($ap.unavailable_metrics).Count -gt 0){(@($ap.unavailable_metrics)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
       </div>
-    </div>$(if ($networkExposureSection) { @"
+    </div>$(if ($netDiagSection) { @"
+
+    <div class="tab-panel" id="panel-netdiag">
+$netDiagSection
+    </div>
+"@ } else { '' })$(if ($networkExposureSection) { @"
 
     <div class="tab-panel" id="panel-network">
 $networkExposureSection
