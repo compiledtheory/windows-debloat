@@ -72,6 +72,7 @@ git -C "<skill-dir>" status --porcelain
    - **Network Exposure Security Audit (`audit-network-exposure.ps1`)** — read-only listening TCP/UDP sockets, owning process/PID/service/path, binding scope (Localhost / LAN-Bound / All-Interfaces), inbound Allow firewall rules, and flagged management/unexpected listeners. *(Note: a listening port is not automatically externally accessible; firewall rules, profiles, routing, and NAT determine actual exposure.)*
    - **Windows Security Configuration Audit (`audit-security-config.ps1`)** — read-only checks for Defender RTP/signatures, Firewall profiles, UAC, Secure Boot, BitLocker, recent Windows updates, SMBv1, RDP/NLA, Remote Assistance, and PowerShell execution policy (informational only).
    - **Persistence Mechanisms Security Audit (`audit-persistence.ps1`)** — read-only inspection of Registry Run/RunOnce, Startup folders, scheduled tasks, auto-start services, WMI event subscriptions, Winlogon configuration, executable signatures, and unusual paths/LOLBins.
+   - **Application & Vulnerability Hygiene Audit (`audit-app-hygiene.ps1`)** — read-only inventory of installed software, remote access tools, PUPs, offline EOL/known-risk version checks (optional `-CheckUpdates` via `winget`), unsigned executables in sensitive folders, and browser extensions.
    - *(Note: `audit-health-metrics.ps1` always runs in both standard and audit-only runs so every run is comparable.)*
 5. **Create or resume the manifest** (using the chosen `-Mode`):
    - **Audit-Only runs:** Skip `manage-manifest.ps1 -Action new` — `run-audit-only.ps1` creates its own `audit-only` manifest automatically.
@@ -110,10 +111,11 @@ Run the core audits first, then any user-selected optional analyses (mark declin
 7. *(Optional)* [audit-network-exposure.ps1](./scripts/audit-network-exposure.ps1) — Read-only network exposure & inbound firewall security audit (`-JsonOut` feeds `generate-report.ps1 -NetworkExposurePath`).
 9. *(Optional)* [audit-security-config.ps1](./scripts/audit-security-config.ps1) — Read-only Windows security configuration audit (`-JsonOut` feeds `generate-report.ps1 -SecurityConfigPath`).
 10. *(Optional)* [audit-persistence.ps1](./scripts/audit-persistence.ps1) — Read-only defensive audit of persistence mechanisms (`-JsonOut` feeds `generate-report.ps1 -PersistencePath`).
-11. **Audit-Only shortcut:** If the user chose Audit-Only, run `run-audit-only.ps1` appending **only** the optional flags the user selected (`-IncludeDiskSpace`, `-IncludeDrivers`, `-IncludeDiskDiag`, `-IncludeNetworkExposure`, `-IncludeSecurityConfig`, `-IncludePersistence`):
+11. *(Optional)* [audit-app-hygiene.ps1](./scripts/audit-app-hygiene.ps1) — Read-only application, browser extension, PUP, remote access, and offline vulnerability hygiene audit (`-JsonOut` feeds `generate-report.ps1 -AppHygienePath`).
+12. **Audit-Only shortcut:** If the user chose Audit-Only, run `run-audit-only.ps1` appending **only** the optional flags the user selected (`-IncludeDiskSpace`, `-IncludeDrivers`, `-IncludeDiskDiag`, `-IncludeNetworkExposure`, `-IncludeSecurityConfig`, `-IncludePersistence`, `-IncludeAppHygiene`):
    ```powershell
    .\scripts\run-audit-only.ps1 -AuditOnly -CpuSampleSeconds 30 -DaysBack 30
-   # Add only user-selected flags, e.g.: -IncludeDiskSpace -IncludeDrivers -IncludeDiskDiag -IncludeNetworkExposure -IncludeSecurityConfig -IncludePersistence
+   # Add only user-selected flags, e.g.: -IncludeDiskSpace -IncludeDrivers -IncludeDiskDiag -IncludeNetworkExposure -IncludeSecurityConfig -IncludePersistence -IncludeAppHygiene
    ```
    and skip directly to reporting (do **not** run Steps 3–5).
 

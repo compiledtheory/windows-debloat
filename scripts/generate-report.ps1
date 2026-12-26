@@ -28,6 +28,8 @@ param(
 
     [string]$PersistencePath,
 
+    [string]$AppHygienePath,
+
     [string]$HistoryPath,
 
     [string]$MachineUuid,
@@ -131,6 +133,17 @@ if ($PersistencePath) {
     $persistData = [IO.File]::ReadAllText($PersistencePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
 } elseif ($ap -and $ap.PSObject.Properties['persistence'] -and $ap.persistence) {
     $persistData = $ap.persistence
+}
+
+$appHyg = $null
+if ($AppHygienePath) {
+    $AppHygienePath = Resolve-FsPath $AppHygienePath
+    if (-not (Test-Path -LiteralPath $AppHygienePath)) {
+        throw "App hygiene JSON not found: $AppHygienePath"
+    }
+    $appHyg = [IO.File]::ReadAllText($AppHygienePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+} elseif ($ap -and $ap.PSObject.Properties['app_hygiene'] -and $ap.app_hygiene) {
+    $appHyg = $ap.app_hygiene
 }
 
 $isCombined  = ($null -ne $m) -and ($null -ne $ap) -and (-not $AuditOnly.IsPresent)
@@ -1033,6 +1046,79 @@ if ($persistData) {
 "@
 }
 
+$appHygSection = ''
+if ($appHyg) {
+    $ahFlagItems = @($appHyg.known_risks) + @($appHyg.remote_access) + @($appHyg.pups)
+    $ahFlagRows = if ($ahFlagItems.Count -gt 0) {
+        ($ahFlagItems | ForEach-Object {
+            $cls = if ($_.category -in @('EOL', 'KnownCVE', 'PUP')) { 'warn' } else { 'muted' }
+            "<tr><td><span class=`"$cls`" style=`"font-weight:600;`">$(Esc $_.category)</span></td><td><strong>$(Esc $_.name)</strong></td><td class=`"muted`">$(Esc $_.version)</td><td class=`"muted`">$(Esc $_.reason)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="4" class="ok">No remote access tools, PUPs, or EOL/known-risk apps flagged.</td></tr>' }
+
+    $ahUnsRows = if (@($appHyg.unsigned_sensitive).Count -gt 0) {
+        (@($appHyg.unsigned_sensitive) | ForEach-Object {
+            "<tr><td>$(Esc $_.location)</td><td><strong>$(Esc $_.name)</strong></td><td class=`"warn`">$(Esc $_.signature)</td><td class=`"num`">$(Esc $_.size_mb) MB</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="4" class="ok">No unsigned executables found in top-level Temp/Downloads/Public.</td></tr>' }
+
+    $ahExtRows = if (@($appHyg.extensions).Count -gt 0) {
+        (@($appHyg.extensions) | ForEach-Object {
+            "<tr><td>$(Esc $_.browser)</td><td class=`"muted`">$(Esc $_.profile)</td><td><strong>$(Esc $_.name)</strong></td><td class=`"muted`">$(Esc $_.version)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="4" class="muted">No Chromium extensions detected.</td></tr>' }
+
+    $ahAppRows = if (@($appHyg.installed_apps).Count -gt 0) {
+        (@($appHyg.installed_apps) | Select-Object -First 150 | ForEach-Object {
+            "<tr><td><strong>$(Esc $_.name)</strong></td><td class=`"muted`">$(Esc $_.version)</td><td class=`"muted`">$(Esc $_.publisher)</td><td class=`"muted`">$(Esc $_.scope)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="4" class="muted">None found.</td></tr>' }
+
+    $ahNote = if ($appHyg.note) { Esc $appHyg.note } else { 'Vulnerability checks use an offline heuristic and are NOT a complete live CVE database scan.' }
+    $appHygSection = @"
+      <div class="notice"><strong>Note:</strong> $ahNote</div>
+      <section class="kpis" style="grid-template-columns:repeat(5,minmax(0,1fr));">
+        <div class="kpi"><div class="k">Installed Apps</div><div class="v">$(Esc $appHyg.summary.installed_count)</div><div class="d">$(Esc $appHyg.outdated_status)</div></div>
+        <div class="kpi"><div class="k">EOL / Known Risk</div><div class="v $(if([int]$appHyg.summary.risk_count -gt 0){'warn'}else{'ok'})">$(Esc $appHyg.summary.risk_count)</div><div class="d">offline heuristic</div></div>
+        <div class="kpi"><div class="k">Remote Access</div><div class="v">$(Esc $appHyg.summary.remote_access)</div><div class="d">VPN / SSH / remote</div></div>
+        <div class="kpi"><div class="k">PUPs</div><div class="v $(if([int]$appHyg.summary.pup_count -gt 0){'warn'}else{'ok'})">$(Esc $appHyg.summary.pup_count)</div><div class="d">flagged matches</div></div>
+        <div class="kpi"><div class="k">Unsigned Sensitive</div><div class="v $(if([int]$appHyg.summary.unsigned_sensitive -gt 0){'warn'}else{'ok'})">$(Esc $appHyg.summary.unsigned_sensitive)</div><div class="d">$(Esc $appHyg.summary.extensions_count) browser ext(s)</div></div>
+      </section>
+      <h2>Flagged Applications (Known Risk / Remote Access / PUPs)</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Category</th><th>Application</th><th>Version</th><th>Reason</th></tr></thead>
+          <tbody>$ahFlagRows</tbody>
+        </table>
+      </div>
+      <h2>Unsigned Executables in Sensitive Locations</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Location</th><th>File</th><th>Signature</th><th class="num">Size</th></tr></thead>
+          <tbody>$ahUnsRows</tbody>
+        </table>
+      </div>
+      <details style="margin-bottom:16px;">
+        <summary style="cursor:pointer;padding:8px 0;font-size:0.78rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Browser Extensions ($(@($appHyg.extensions).Count))</summary>
+        <div class="card" style="padding:0;overflow:hidden;margin-top:6px;">
+          <table class="mini">
+            <thead><tr><th>Browser</th><th>Profile</th><th>Name</th><th>Version</th></tr></thead>
+            <tbody>$ahExtRows</tbody>
+          </table>
+        </div>
+      </details>
+      <details>
+        <summary style="cursor:pointer;padding:8px 0;font-size:0.78rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Installed Software Inventory ($(@($appHyg.installed_apps).Count), showing up to 150)</summary>
+        <div class="card" style="padding:0;overflow:hidden;margin-top:6px;">
+          <table class="mini">
+            <thead><tr><th>Name</th><th>Version</th><th>Publisher</th><th>Scope</th></tr></thead>
+            <tbody>$ahAppRows</tbody>
+          </table>
+        </div>
+      </details>
+"@
+}
+
 $compareSection = ''
 if ($historySnapshots.Count -gt 0) {
     $cmpRowsSb = New-Object Text.StringBuilder
@@ -1246,6 +1332,7 @@ $html = @"
   #tab-network:checked ~ label[for="tab-network"],
   #tab-security:checked ~ label[for="tab-security"],
   #tab-persist:checked ~ label[for="tab-persist"],
+  #tab-apphyg:checked ~ label[for="tab-apphyg"],
   #tab-compare:checked ~ label[for="tab-compare"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
   #tab-overview:checked ~ #panel-overview,
   #tab-perf:checked ~ #panel-perf,
@@ -1256,6 +1343,7 @@ $html = @"
   #tab-network:checked ~ #panel-network,
   #tab-security:checked ~ #panel-security,
   #tab-persist:checked ~ #panel-persist,
+  #tab-apphyg:checked ~ #panel-apphyg,
   #tab-compare:checked ~ #panel-compare { display:block; }
   .ov-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
   .ov-grid > div { display:flex; flex-direction:column; }
@@ -1421,7 +1509,7 @@ $html = @"
     <input class="tab-radio" type="radio" name="tab" id="tab-findings">
     <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-checks">
-    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($storageDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-storage`">`n    <label class=`"tab-lbl`" for=`"tab-storage`">Storage</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($persistSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-persist`">`n    <label class=`"tab-lbl`" for=`"tab-persist`">Persistence ($(Esc $persistData.summary.flagged_count) flagged)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
+    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($storageDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-storage`">`n    <label class=`"tab-lbl`" for=`"tab-storage`">Storage</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($persistSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-persist`">`n    <label class=`"tab-lbl`" for=`"tab-persist`">Persistence ($(Esc $persistData.summary.flagged_count) flagged)</label>" } else { '' })$(if ($appHygSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-apphyg`">`n    <label class=`"tab-lbl`" for=`"tab-apphyg`">App Hygiene ($([int]$appHyg.summary.risk_count + [int]$appHyg.summary.pup_count) flag)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
     <div class="tab-bar-line"></div>
 
     <div class="tab-panel" id="panel-overview">
@@ -1521,6 +1609,11 @@ $securityConfigSection
 
     <div class="tab-panel" id="panel-persist">
 $persistSection
+    </div>
+"@ } else { '' })$(if ($appHygSection) { @"
+
+    <div class="tab-panel" id="panel-apphyg">
+$appHygSection
     </div>
 "@ } else { '' })$(if ($compareSection) { @"
 

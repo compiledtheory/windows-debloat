@@ -22,6 +22,7 @@ param(
     [switch]$IncludeNetworkExposure,
     [switch]$IncludeSecurityConfig,
     [switch]$IncludePersistence,
+    [switch]$IncludeAppHygiene,
     [ValidateRange(5, 300)]
     [int]$CpuSampleSeconds = 60,
     [ValidateRange(1, 90)]
@@ -91,6 +92,7 @@ try {
         audit_network_exposure = if ($IncludeNetworkExposure) { 'pending' } else { 'skipped' }
         audit_security_config  = if ($IncludeSecurityConfig)  { 'pending' } else { 'skipped' }
         audit_persistence      = if ($IncludePersistence)     { 'pending' } else { 'skipped' }
+        audit_app_hygiene      = if ($IncludeAppHygiene)      { 'pending' } else { 'skipped' }
     }
     $stepDetails = [ordered]@{}
     $failedChecks = New-Object System.Collections.Generic.List[object]
@@ -181,6 +183,16 @@ try {
         if (Test-Path -LiteralPath $persistJsonPath) {
             $persistObj = [IO.File]::ReadAllText($persistJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
             Remove-Item -LiteralPath $persistJsonPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $appHygObj = $null
+    if ($IncludeAppHygiene) {
+        $appHygJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_apphyg_${runId}.json"
+        $null = Invoke-ReadOnlyCheck -StepName 'audit_app_hygiene' -ScriptFile 'audit-app-hygiene.ps1' -ArgsMap @{ JsonOut = $appHygJsonPath }
+        if (Test-Path -LiteralPath $appHygJsonPath) {
+            $appHygObj = [IO.File]::ReadAllText($appHygJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            Remove-Item -LiteralPath $appHygJsonPath -Force -ErrorAction SilentlyContinue
         }
     }
 
@@ -425,6 +437,7 @@ try {
         network_exposure  = $netExpObj
         security_config   = $secCfgObj
         persistence       = $persistObj
+        app_hygiene       = $appHygObj
         manifest_path     = $manifestPath
         no_remediation    = $true
     }
