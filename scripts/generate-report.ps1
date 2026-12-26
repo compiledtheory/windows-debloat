@@ -382,6 +382,26 @@ if ($hm) {
         }) -join "`n"
     } else { '<tr><td colspan="6" class="muted">No application crashes recorded in this window.</td></tr>' }
 
+    $therm = $hm.thermals
+    $thermChip = if ($therm -and $therm.available) { 'Active' } else { 'N/A' }
+    $cpuTempStr = if ($therm -and $null -ne $therm.cpu_temp_c) { "$($therm.cpu_temp_c) &deg;C" } else { 'N/A' }
+    $gpuTempStr = if ($therm -and $null -ne $therm.gpu_temp_c) { "$($therm.gpu_temp_c) &deg;C" } else { 'N/A' }
+    $cpuTempCls = if ($therm -and $null -ne $therm.cpu_temp_c) { if ([double]$therm.cpu_temp_c -ge 90) { 'fail' } elseif ([double]$therm.cpu_temp_c -ge 80) { 'warn' } else { 'ok' } } else { 'muted' }
+    $gpuTempCls = if ($therm -and $null -ne $therm.gpu_temp_c) { if ([double]$therm.gpu_temp_c -ge 85) { 'fail' } elseif ([double]$therm.gpu_temp_c -ge 75) { 'warn' } else { 'ok' } } else { 'muted' }
+    $thermBody = if ($therm -and $therm.available) {
+        $tNote = if ($therm.note) { "<div class=`"muted`" style=`"font-size:0.75rem;margin-top:8px;`">$(Esc $therm.note)</div>" } else { '' }
+        $tGpuUtil = if ($null -ne $therm.gpu_util_pct) { " &bull; $($therm.gpu_util_pct)% load" } else { '' }
+        "<div class=`"mini-rows`">" +
+        "<div class=`"mr`"><span>CPU</span><strong class=`"$cpuTempCls`">$cpuTempStr</strong></div>" +
+        "<div class=`"mr`"><span>CPU Sensor</span><strong class=`"muted`" style=`"font-weight:400;font-size:0.76rem;`">$(if($therm.cpu_source){Esc $therm.cpu_source}else{'N/A'})</strong></div>" +
+        "<div class=`"mr`"><span>GPU</span><strong class=`"$gpuTempCls`">$gpuTempStr$tGpuUtil</strong></div>" +
+        "<div class=`"mr`"><span>GPU Model</span><strong class=`"muted`" style=`"font-weight:400;font-size:0.76rem;`">$(if($therm.gpu_name){Esc $therm.gpu_name}else{'N/A'})</strong></div>" +
+        "<div class=`"mr`"><span>GPU Sensor</span><strong class=`"muted`" style=`"font-weight:400;font-size:0.76rem;`">$(if($therm.gpu_source){Esc $therm.gpu_source}else{'N/A'})</strong></div>" +
+        "</div>$tNote"
+    } else {
+        '<div class="empty">No readable temperature sensors exposed (ACPI requires elevation; GPU needs nvidia-smi or LibreHardwareMonitor).</div>'
+    }
+
     $healthMetricsSection = @"
   <h2>System Health Metrics</h2>
   <div class="stack">
@@ -439,6 +459,11 @@ $bootCardHtml
       <div class="card-head"><h3>Battery Health</h3><span class="chip">$(if($bat -and $bat.present){Esc $bat.status}else{'N/A'})</span></div>
       $batBody
     </div>
+
+    <div class="card">
+      <div class="card-head"><h3>CPU &amp; GPU Thermals</h3><span class="chip">$thermChip</span></div>
+      $thermBody
+    </div>
   </div>
 "@
 }
@@ -495,6 +520,10 @@ $($apStepPills.ToString())
 }
 
 $kpisHtml = if ($ap -and $isAuditOnly) {
+    $kpiAoTemp = if ($hm -and $hm.thermals -and ($null -ne $hm.thermals.cpu_temp_c -or $null -ne $hm.thermals.gpu_temp_c)) {
+        "$(if($null -ne $hm.thermals.cpu_temp_c){"$($hm.thermals.cpu_temp_c)&deg;"}else{'N/A'}) / $(if($null -ne $hm.thermals.gpu_temp_c){"$($hm.thermals.gpu_temp_c)&deg;"}else{'N/A'})"
+    } else { 'N/A' }
+    $kpiAoTempSub = if ($hm -and $hm.thermals -and $hm.thermals.available) { 'CPU / GPU (&deg;C)' } else { 'No sensors exposed' }
     @"
     <div class="kpi">
       <div class="k">Health Score</div>
@@ -510,6 +539,11 @@ $kpisHtml = if ($ap -and $isAuditOnly) {
       <div class="k">Free C: Space</div>
       <div class="v">$(Esc $ap.c_free_gb) GB</div>
       <div class="d">$(Esc $ap.c_free_pct)% free</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Thermals</div>
+      <div class="v">$kpiAoTemp</div>
+      <div class="d">$kpiAoTempSub</div>
     </div>
     <div class="kpi">
       <div class="k">Findings</div>
@@ -541,6 +575,10 @@ $kpisHtml = if ($ap -and $isAuditOnly) {
     </div>
 "@
 } elseif ($hm) {
+    $kpiTempVal = if ($hm.thermals -and ($null -ne $hm.thermals.cpu_temp_c -or $null -ne $hm.thermals.gpu_temp_c)) {
+        "$(if($null -ne $hm.thermals.cpu_temp_c){"$($hm.thermals.cpu_temp_c)&deg;"}else{'N/A'}) / $(if($null -ne $hm.thermals.gpu_temp_c){"$($hm.thermals.gpu_temp_c)&deg;"}else{'N/A'})"
+    } else { 'N/A' }
+    $kpiTempSub = if ($hm.thermals -and $hm.thermals.available) { 'CPU / GPU (&deg;C)' } else { 'No sensors exposed' }
     @"
     <div class="kpi">
       <div class="k">Memory Commit</div>
@@ -551,6 +589,11 @@ $kpisHtml = if ($ap -and $isAuditOnly) {
       <div class="k">Idle CPU Avg</div>
       <div class="v">$(Esc $hm.idle_cpu.avg_cpu_pct)%</div>
       <div class="d">Peak $(Esc $hm.idle_cpu.peak_cpu_pct)%</div>
+    </div>
+    <div class="kpi">
+      <div class="k">Thermals</div>
+      <div class="v">$kpiTempVal</div>
+      <div class="d">$kpiTempSub</div>
     </div>
     <div class="kpi">
       <div class="k">App Crashes ($(Esc $hm.reliability.days_back)d)</div>
@@ -1308,26 +1351,14 @@ $html = @"
   #tab-overview:checked ~ label[for="tab-overview"],
   #tab-perf:checked ~ label[for="tab-perf"],
   #tab-findings:checked ~ label[for="tab-findings"],
-  #tab-checks:checked ~ label[for="tab-checks"],
-  #tab-netdiag:checked ~ label[for="tab-netdiag"],
-  #tab-storage:checked ~ label[for="tab-storage"],
-  #tab-network:checked ~ label[for="tab-network"],
+  #tab-sysnet:checked ~ label[for="tab-sysnet"],
   #tab-security:checked ~ label[for="tab-security"],
-  #tab-persist:checked ~ label[for="tab-persist"],
-  #tab-apphyg:checked ~ label[for="tab-apphyg"],
-  #tab-secevt:checked ~ label[for="tab-secevt"],
   #tab-compare:checked ~ label[for="tab-compare"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
   #tab-overview:checked ~ #panel-overview,
   #tab-perf:checked ~ #panel-perf,
   #tab-findings:checked ~ #panel-findings,
-  #tab-checks:checked ~ #panel-checks,
-  #tab-netdiag:checked ~ #panel-netdiag,
-  #tab-storage:checked ~ #panel-storage,
-  #tab-network:checked ~ #panel-network,
+  #tab-sysnet:checked ~ #panel-sysnet,
   #tab-security:checked ~ #panel-security,
-  #tab-persist:checked ~ #panel-persist,
-  #tab-apphyg:checked ~ #panel-apphyg,
-  #tab-secevt:checked ~ #panel-secevt,
   #tab-compare:checked ~ #panel-compare { display:block; }
   .ov-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
   .ov-grid > div { display:flex; flex-direction:column; }
@@ -1340,7 +1371,7 @@ $html = @"
   h2 span { color:var(--muted); font-size:0.75rem; text-transform:none; letter-spacing:0; font-weight:400; }
   .banner { margin:18px 0 0; padding:11px 16px; border-radius:10px; border:1px solid var(--border); background:var(--card); font-size:0.86rem; color:var(--muted); }
   .banner strong { color:var(--text); }
-  .kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; align-items:stretch; margin-bottom:14px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; align-items:stretch; margin-bottom:14px; }
   .kpi { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px 18px; }
   .kpi .k { color:var(--muted); font-size:0.74rem; font-weight:500; }
   .kpi .v { font-size:1.45rem; font-weight:600; letter-spacing:-0.02em; margin:6px 0 2px; font-variant-numeric:tabular-nums; color:var(--text); }
@@ -1480,7 +1511,18 @@ $html = @"
       $ovBoot = if ($hm -and $hm.boot -and $null -ne $hm.boot.latest_boot_s) { "$($hm.boot.latest_boot_s)s (main $($hm.boot.main_path_s)s)" } else { 'N/A' }
       $ovCrashes = if ($hm) { "$($hm.reliability.application_crashes) in $($hm.reliability.days_back)d" } else { 'N/A' }
       $ovBat = if ($hm -and $hm.battery -and $hm.battery.present) { "$($hm.battery.charge_pct)% ($($hm.battery.status))" } else { 'AC / Desktop' }
+      $ovCpuTemp = if ($hm -and $hm.thermals -and $null -ne $hm.thermals.cpu_temp_c) { "$($hm.thermals.cpu_temp_c) &deg;C" } else { 'N/A' }
+      $ovGpuTemp = if ($hm -and $hm.thermals -and $null -ne $hm.thermals.gpu_temp_c) { "$($hm.thermals.gpu_temp_c) &deg;C" } else { 'N/A' }
       $ovDiskPct = [math]::Min(100, [math]::Max(0, 100 - [double]$ap.c_free_pct))
+      $hasSysNet = [bool]($storageDiagSection -or $netDiagSection)
+      $hasSecurity = [bool]($securityConfigSection -or $networkExposureSection -or $persistSection -or $appHygSection -or $secEvtSection)
+      $secFlags = 0
+      if ($ne -and $ne.summary) { $secFlags += [int]$ne.summary.flagged_count }
+      if ($secCfg -and $secCfg.summary) { $secFlags += [int]$secCfg.summary.warn_count }
+      if ($persistData -and $persistData.summary) { $secFlags += [int]$persistData.summary.flagged_count }
+      if ($appHyg -and $appHyg.summary) { $secFlags += [int]$appHyg.summary.risk_count + [int]$appHyg.summary.pup_count }
+      if ($secEvt -and $secEvt.summary) { $secFlags += [int]$secEvt.summary.warn_count }
+      $secLabel = if ($secFlags -gt 0) { "Security ($secFlags)" } else { 'Security' }
       $ovDebloatExtra = if ($isCombined) {
           "`n$beforeAfterSection`n$highlightsSection`n$notesSection`n$stepsSection"
       } else { '' }
@@ -1489,11 +1531,9 @@ $html = @"
     <input class="tab-radio" type="radio" name="tab" id="tab-overview" checked>
     <label class="tab-lbl" for="tab-overview">Overview</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-perf">
-    <label class="tab-lbl" for="tab-perf">Performance &amp; Graphs</label>
+    <label class="tab-lbl" for="tab-perf">Performance</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-findings">
-    <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
-    <input class="tab-radio" type="radio" name="tab" id="tab-checks">
-    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($storageDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-storage`">`n    <label class=`"tab-lbl`" for=`"tab-storage`">Storage</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($persistSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-persist`">`n    <label class=`"tab-lbl`" for=`"tab-persist`">Persistence ($(Esc $persistData.summary.flagged_count) flagged)</label>" } else { '' })$(if ($appHygSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-apphyg`">`n    <label class=`"tab-lbl`" for=`"tab-apphyg`">App Hygiene ($([int]$appHyg.summary.risk_count + [int]$appHyg.summary.pup_count) flag)</label>" } else { '' })$(if ($secEvtSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-secevt`">`n    <label class=`"tab-lbl`" for=`"tab-secevt`">Security Events ($(Esc $secEvt.summary.warn_count) warn)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
+    <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>$(if ($hasSysNet) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-sysnet`">`n    <label class=`"tab-lbl`" for=`"tab-sysnet`">System &amp; Network</label>" } else { '' })$(if ($hasSecurity) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">$secLabel</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
     <div class="tab-bar-line"></div>
 
     <div class="tab-panel" id="panel-overview">
@@ -1519,6 +1559,8 @@ $kpisHtml
                 <tr><td><strong>Disk C: Used</strong></td><td class="num">$([math]::Round($ovDiskPct,1))% ($(Esc $ap.c_free_gb) GB free)</td></tr>
                 <tr><td><strong>Memory Commit</strong></td><td class="num">$ovRam</td></tr>
                 <tr><td><strong>Idle CPU</strong></td><td class="num">$ovCpu</td></tr>
+                <tr><td><strong>CPU Temp</strong></td><td class="num">$ovCpuTemp</td></tr>
+                <tr><td><strong>GPU Temp</strong></td><td class="num">$ovGpuTemp</td></tr>
                 <tr><td><strong>Boot Time</strong></td><td class="num">$ovBoot</td></tr>
                 <tr><td><strong>App Crashes</strong></td><td class="num">$ovCrashes</td></tr>
                 <tr><td><strong>Battery</strong></td><td class="num">$ovBat</td></tr>
@@ -1526,18 +1568,8 @@ $kpisHtml
             </table>
           </div>
         </div>
-      </div>$ovDebloatExtra
-    </div>
+      </div>
 
-    <div class="tab-panel" id="panel-perf">
-$healthMetricsSection
-    </div>
-
-    <div class="tab-panel" id="panel-findings">
-$auditFindingsSection
-    </div>
-
-    <div class="tab-panel" id="panel-checks">
       <h2>Audit Coverage</h2>
       <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
         <table class="mini">
@@ -1568,40 +1600,28 @@ $auditFindingsSection
         <div class="card"><div class="card-head"><h3>Hardware Bottlenecks</h3><span class="chip">$(@($ap.bottlenecks).Count)</span></div><ul class="clean">$(if(@($ap.bottlenecks).Count -gt 0){(@($ap.bottlenecks)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None detected</li>'})</ul></div>
         <div class="card"><div class="card-head"><h3>Warnings</h3><span class="chip">$(@($ap.warnings).Count)</span></div><ul class="clean">$(if(@($ap.warnings).Count -gt 0){(@($ap.warnings)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
         <div class="card"><div class="card-head"><h3>Unavailable Metrics</h3><span class="chip">$(@($ap.unavailable_metrics).Count)</span></div><ul class="clean">$(if($ap.unavailable_metrics -and @($ap.unavailable_metrics).Count -gt 0){(@($ap.unavailable_metrics)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
-      </div>
-    </div>$(if ($netDiagSection) { @"
+      </div>$ovDebloatExtra
+    </div>
 
-    <div class="tab-panel" id="panel-netdiag">
+    <div class="tab-panel" id="panel-perf">
+$healthMetricsSection
+    </div>
+
+    <div class="tab-panel" id="panel-findings">
+$auditFindingsSection
+    </div>$(if ($hasSysNet) { @"
+
+    <div class="tab-panel" id="panel-sysnet">
+$storageDiagSection
 $netDiagSection
     </div>
-"@ } else { '' })$(if ($storageDiagSection) { @"
-
-    <div class="tab-panel" id="panel-storage">
-$storageDiagSection
-    </div>
-"@ } else { '' })$(if ($networkExposureSection) { @"
-
-    <div class="tab-panel" id="panel-network">
-$networkExposureSection
-    </div>
-"@ } else { '' })$(if ($securityConfigSection) { @"
+"@ } else { '' })$(if ($hasSecurity) { @"
 
     <div class="tab-panel" id="panel-security">
 $securityConfigSection
-    </div>
-"@ } else { '' })$(if ($persistSection) { @"
-
-    <div class="tab-panel" id="panel-persist">
+$networkExposureSection
 $persistSection
-    </div>
-"@ } else { '' })$(if ($appHygSection) { @"
-
-    <div class="tab-panel" id="panel-apphyg">
 $appHygSection
-    </div>
-"@ } else { '' })$(if ($secEvtSection) { @"
-
-    <div class="tab-panel" id="panel-secevt">
 $secEvtSection
     </div>
 "@ } else { '' })$(if ($compareSection) { @"

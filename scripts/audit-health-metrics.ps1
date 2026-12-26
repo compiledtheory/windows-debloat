@@ -37,6 +37,7 @@ $result = [ordered]@{
     reliability = [ordered]@{}
     battery     = [ordered]@{}
     boot        = [ordered]@{}
+    thermals    = [ordered]@{}
 }
 
 # ==============================================================================
@@ -358,6 +359,138 @@ if ($latestBoot) {
 } else {
     Write-Output 'Diagnostics-Performance Event ID 100 unavailable (requires elevation or log enabled).'
 }
+
+# ==============================================================================
+# 6. THERMALS (CPU & GPU - Read-Only)
+# ==============================================================================
+Write-Output '=== 6. THERMALS (CPU & GPU) ==='
+$cpuTempC = $null
+$cpuSource = $null
+$gpuTempC = $null
+$gpuName = $null
+$gpuSource = $null
+$gpuUtilPct = $null
+$thermalZones = New-Object System.Collections.Generic.List[object]
+
+# 6a. Prefer LibreHardwareMonitor / OpenHardwareMonitor WMI if already running
+foreach ($hwNs in @('root/LibreHardwareMonitor', 'root/OpenHardwareMonitor')) {
+    try {
+        $hwSensors = @(Get-CimInstance -Namespace $hwNs -ClassName Sensor -Filter "SensorType='Temperature'" -ErrorAction SilentlyContinue)
+        if ($hwSensors.Count -gt 0) {
+            if ($null -eq $cpuTempC) {
+                $cpuSensor = $hwSensors | Where-Object { $_.Name -match 'CPU Package|Core \(Tctl/Tdie\)|Core Average|CPU Core' } | Select-Object -First 1
+                if (-not $cpuSensor) { $cpuSensor = $hwSensors | Where-Object { $_.Parent -match 'cpu' -and $_.Name -notmatch 'Distance' } | Select-Object -First 1 }
+                if ($cpuSensor -and $cpuSensor.Value -gt 0 -and $cpuSensor.Value -lt 130) {
+                    $cpuTempC = [math]::Round([double]$cpuSensor.Value, 1)
+                    $cpuSource = "$($hwNs.Split('/')[1]): $($cpuSensor.Name)"
+                }
+            }
+            if ($null -eq $gpuTempC) {
+                $gpuSensor = $hwSensors | Where-Object { $_.Name -match 'GPU Core|GPU Edge|GPU Hot Spot' } | Select-Object -First 1
+                if (-not $gpuSensor) { $gpuSensor = $hwSensors | Where-Object { $_.Parent -match 'gpu' } | Select-Object -First 1 }
+                if ($gpuSensor -and $gpuSensor.Value -gt 0 -and $gpuSensor.Value -lt 130) {
+                    $gpuTempC = [math]::Round([double]$gpuSensor.Value, 1)
+                    $gpuSource = "$($hwNs.Split('/')[1]): $($gpuSensor.Name)"
+                }
+            }
+        }
+    } catch {}
+}
+
+# 6b. CPU / ACPI Thermal Zone fallback (read-only)
+try {
+    $acpiZones = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue)
+    foreach ($z in $acpiZones) {
+        if ($z.CurrentTemperature -gt 2000) {
+            $c = [math]::Round(($z.CurrentTemperature / 10.0) - 273.15, 1)
+            if ($c -gt 0 -and $c -lt 130) {
+                [void]$thermalZones.Add([ordered]@{ name = [string]$z.InstanceName; temp_c = $c; source = 'MSAcpi_ThermalZoneTemperature' })
+            }
+        }
+    }
+} catch {}
+
+if ($thermalZones.Count -eq 0) {
+    try {
+        $perfZones = @(Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue)
+        foreach ($z in $perfZones) {
+            $raw = if ($z.HighPrecisionTemperature -gt 2000) { $z.HighPrecisionTemperature / 10.0 } elseif ($z.Temperature -gt 200) { [double]$z.Temperature } else { $null }
+            if ($null -ne $raw) {
+                $c = [math]::Round($raw - 273.15, 1)
+                if ($c -gt 0 -and $c -lt 130) {
+                    [void]$thermalZones.Add([ordered]@{ name = [string]$z.Name; temp_c = $c; source = 'ThermalZoneInformation' })
+                }
+            }
+        }
+    } catch {}
+}
+
+if ($null -eq $cpuTempC -and $thermalZones.Count -gt 0) {
+    $maxZone = $thermalZones | Sort-Object { $_.temp_c } -Descending | Select-Object -First 1
+    $cpuTempC = $maxZone.temp_c
+    $cpuSource = "ACPI Thermal Zone ($($maxZone.name))"
+}
+
+# 6c. NVIDIA GPU via nvidia-smi (if installed)
+if ($null -eq $gpuTempC) {
+    try {
+        $nvsmi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+        if ($nvsmi) {
+            $nvLines = @(& $nvsmi.Source --query-gpu=name,temperature.gpu,utilization.gpu --format=csv,noheader,nounits 2>$null)
+            $nvOut = if ($nvLines.Count -gt 0) { [string]$nvLines[0] } else { $null }
+            if ($LASTEXITCODE -eq 0 -and $nvOut) {
+                $parts = ($nvOut -split ',') | ForEach-Object { $_.Trim() }
+                if ($parts.Count -ge 2) {
+                    $parsedTemp = 0.0
+                    if ([double]::TryParse($parts[1], [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedTemp) -and $parsedTemp -gt 0 -and $parsedTemp -lt 130) {
+                        $gpuName = $parts[0]
+                        $gpuTempC = [math]::Round($parsedTemp, 1)
+                        $gpuSource = 'nvidia-smi'
+                        $parsedUtil = 0.0
+                        if ($parts.Count -ge 3 -and [double]::TryParse($parts[2], [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedUtil)) {
+                            $gpuUtilPct = [math]::Round($parsedUtil, 0)
+                        }
+                    }
+                }
+            }
+        }
+    } catch {}
+}
+
+if (-not $gpuName) {
+    try {
+        $vc = Get-CimInstance -ClassName Win32_VideoController -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($vc) { $gpuName = [string]$vc.Name }
+    } catch {}
+}
+
+$thermalsAvailable = ($null -ne $cpuTempC) -or ($null -ne $gpuTempC)
+$thermalNote = if ($cpuSource -like 'ACPI*') {
+    'CPU temp uses the motherboard ACPI thermal zone (may differ from per-core package temp).'
+} elseif (-not $thermalsAvailable) {
+    'No readable temperature sensors exposed (ACPI requires elevation; GPU needs nvidia-smi or LibreHardwareMonitor).'
+} else {
+    $null
+}
+
+$thermalZonesArr = @($thermalZones.ToArray())
+$thermalObj = [ordered]@{
+    available    = $thermalsAvailable
+    cpu_temp_c   = $cpuTempC
+    cpu_source   = $cpuSource
+    gpu_temp_c   = $gpuTempC
+    gpu_name     = $gpuName
+    gpu_source   = $gpuSource
+    gpu_util_pct = $gpuUtilPct
+    zones        = $thermalZonesArr
+    note         = $thermalNote
+}
+if ($result.Contains('thermals')) { $result.Remove('thermals') }
+$result.Add('thermals', $thermalObj)
+
+Write-Output ("CPU Temp: {0} | Source: {1}" -f $(if ($null -ne $cpuTempC) { "$cpuTempC C" } else { 'N/A' }), $(if ($cpuSource) { $cpuSource } else { 'unavailable' }))
+Write-Output ("GPU Temp: {0} | GPU: {1} | Source: {2}" -f $(if ($null -ne $gpuTempC) { "$gpuTempC C" } else { 'N/A' }), $(if ($gpuName) { $gpuName } else { 'N/A' }), $(if ($gpuSource) { $gpuSource } else { 'unavailable' }))
+if ($thermalNote) { Write-Output "Note: $thermalNote" }
 
 if ($JsonOut) {
     $resolvedOut = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($JsonOut)

@@ -338,6 +338,18 @@ try {
         if ($hmObj.boot -and $hmObj.boot.events_found -eq 0) {
             [void]$unavailableMetrics.Add('Boot Time History (Diagnostics-Performance Event ID 100 unavailable or requires elevation)')
         }
+        if ($hmObj.thermals) {
+            if ($null -eq $hmObj.thermals.cpu_temp_c) { [void]$unavailableMetrics.Add('CPU Temperature (no ACPI/LibreHardwareMonitor sensor exposed)') }
+            if ($null -eq $hmObj.thermals.gpu_temp_c) { [void]$unavailableMetrics.Add('GPU Temperature (nvidia-smi or LibreHardwareMonitor not available)') }
+            if ($null -ne $hmObj.thermals.cpu_temp_c -and [double]$hmObj.thermals.cpu_temp_c -ge 90) {
+                Add-Finding 'Thermals' 'medium' 'High CPU temperature' "Measured $($hmObj.thermals.cpu_temp_c) C via $($hmObj.thermals.cpu_source)" 'Check cooling fans, dust buildup, and background CPU load.' 'current'
+                [void]$warnings.Add("High CPU temperature detected: $($hmObj.thermals.cpu_temp_c) C.")
+            }
+            if ($null -ne $hmObj.thermals.gpu_temp_c -and [double]$hmObj.thermals.gpu_temp_c -ge 85) {
+                Add-Finding 'Thermals' 'medium' 'High GPU temperature' "Measured $($hmObj.thermals.gpu_temp_c) C on $($hmObj.thermals.gpu_name) via $($hmObj.thermals.gpu_source)" 'Check GPU airflow, fan curve, and active 3D workloads.' 'current'
+                [void]$warnings.Add("High GPU temperature detected: $($hmObj.thermals.gpu_temp_c) C.")
+            }
+        }
     }
 
     # Build 5-state Audit Coverage table
@@ -348,6 +360,7 @@ try {
     Add-Coverage 'System Inventory' $(if ($steps['audit_system'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Hardware, OS, processes, startup, services, tasks, UWP & Win32 apps'
     Add-Coverage 'Extended Audit' $(if ($steps['audit_extended'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Browser extensions, proxy/DNS/hosts, power plan, Visual FX, RAM slots'
     Add-Coverage 'Memory & CPU Metrics' $(if ($steps['audit_health_metrics'] -ne 'done') { 'Failed' } elseif ($hmObj -and $hmObj.idle_cpu.workload_warning) { 'Warning' } else { 'Passed' }) $(if ($hmObj -and $hmObj.idle_cpu.workload_warning) { $hmObj.idle_cpu.workload_warning } else { "Sampled $($CpuSampleSeconds)s window" })
+    Add-Coverage 'Thermals (CPU & GPU)' $(if (-not $hmObj -or -not $hmObj.thermals -or (-not $hmObj.thermals.available)) { 'Unsupported' } elseif (($null -ne $hmObj.thermals.cpu_temp_c -and [double]$hmObj.thermals.cpu_temp_c -ge 90) -or ($null -ne $hmObj.thermals.gpu_temp_c -and [double]$hmObj.thermals.gpu_temp_c -ge 85)) { 'Warning' } else { 'Passed' }) $(if ($hmObj -and $hmObj.thermals -and $hmObj.thermals.available) { "CPU=$(if($null -ne $hmObj.thermals.cpu_temp_c){"$($hmObj.thermals.cpu_temp_c) C"}else{'N/A'}), GPU=$(if($null -ne $hmObj.thermals.gpu_temp_c){"$($hmObj.thermals.gpu_temp_c) C"}else{'N/A'})" } else { 'No readable temperature sensors exposed' })
     Add-Coverage 'Boot Time History' $(if (-not $hmObj -or -not $hmObj.boot -or $hmObj.boot.events_found -eq 0) { 'Unsupported' } else { 'Passed' }) $(if ($hmObj -and $hmObj.boot -and $hmObj.boot.events_found -gt 0) { "$($hmObj.boot.events_found) Diagnostics-Performance event(s)" } else { 'Requires elevation or enabled Diagnostics-Performance log' })
     Add-Coverage 'Battery Wear / Cycles' $(if (-not $hmObj -or -not $hmObj.battery.present) { 'Skipped' } elseif ($null -eq $hmObj.battery.design_capacity_mwh -or $null -eq $hmObj.battery.cycle_count) { 'Unsupported' } else { 'Passed' }) $(if ($hmObj -and $hmObj.battery.present) { 'Partial WMI exposure on this hardware' } else { 'No battery present' })
     Add-Coverage 'NTFS / PnP Device Errors' $(if ($ntfsCheckFailed) { 'Unsupported' } elseif ($ntfsErr.Count -gt 0 -or $pnpErr.Count -gt 0) { 'Warning' } else { 'Passed' }) $(if ($ntfsCheckFailed) { "NTFS log unavailable, Errored PnP=$($pnpErr.Count)" } else { "NTFS 55=$($ntfsErr.Count), Errored PnP=$($pnpErr.Count)" })
