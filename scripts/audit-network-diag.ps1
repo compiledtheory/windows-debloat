@@ -60,6 +60,7 @@ function Test-IcmpTarget([string]$Target, [int]$Count = 4, [int]$TimeoutMs = 150
 $adaptersList = New-Object System.Collections.Generic.List[object]
 $anomalies = New-Object System.Collections.Generic.List[string]
 $primaryGw = $null
+$fallbackGw = $null
 
 $ipConfigs = @(Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.NetAdapter.Status -eq 'Up' })
 foreach ($cfg in $ipConfigs) {
@@ -71,15 +72,17 @@ foreach ($cfg in $ipConfigs) {
     $dns   = @($cfg.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | ForEach-Object { $_.ServerAddresses }) -join ', '
     $prof  = if ($cfg.NetProfile) { [string]$cfg.NetProfile.NetworkCategory } else { '' }
 
-    if (-not $primaryGw -and $gw) { $primaryGw = $gw }
+    $isVirtual = ($alias -match 'Loopback|vEthernet|VirtualBox|ZeroTier|WSL|Tailscale|WireGuard|TAP|TUN') -or ($desc -match 'Virtual|Hyper-V|ZeroTier|TAP|TUN')
+    if (-not $primaryGw -and $gw -and -not $isVirtual) { $primaryGw = $gw }
+    if (-not $fallbackGw -and $gw) { $fallbackGw = $gw }
 
     if ($ipv4 -match '169\.254\.') {
         [void]$anomalies.Add("Adapter '$alias' has APIPA address ($ipv4) — DHCP likely failed.")
     }
-    if ($ipv4 -and -not $gw -and $alias -notmatch 'Loopback|vEthernet|VirtualBox|ZeroTier|WSL') {
+    if ($ipv4 -and -not $gw -and -not $isVirtual) {
         [void]$anomalies.Add("Adapter '$alias' has IPv4 ($ipv4) but no default gateway.")
     }
-    if ($gw -and -not $dns) {
+    if ($gw -and -not $dns -and -not $isVirtual) {
         [void]$anomalies.Add("Adapter '$alias' has gateway ($gw) but no IPv4 DNS servers configured.")
     }
 
@@ -94,6 +97,7 @@ foreach ($cfg in $ipConfigs) {
         profile     = $prof
     })
 }
+if (-not $primaryGw -and $fallbackGw) { $primaryGw = $fallbackGw }
 
 # --- 2. Gateway & External Connectivity + Packet Loss ---
 $gwPing  = Test-IcmpTarget -Target $primaryGw -Count $PingCount
@@ -195,9 +199,12 @@ $diagDetail = 'Local gateway, external connectivity, and DNS resolution all succ
 if ($adaptersList.Count -eq 0) {
     $diagStatus = 'No Active Adapter'
     $diagDetail = 'No network adapters are currently reporting an Up status.'
-} elseif ($primaryGw -and -not $gwPing.ok) {
+} elseif ($primaryGw -and -not $gwPing.ok -and -not $extPing.ok) {
     $diagStatus = 'Local Network Issue'
     $diagDetail = "Default gateway ($primaryGw) is unreachable (100% packet loss). Check cable/Wi-Fi, router, or DHCP."
+} elseif ($primaryGw -and -not $gwPing.ok -and $extPing.ok) {
+    $diagStatus = 'Healthy'
+    $diagDetail = "External connectivity ($ExternalHost) and DNS succeed; gateway ($primaryGw) did not answer ICMP (common on filtered routers)."
 } elseif (-not $primaryGw) {
     $diagStatus = 'Local Network Issue'
     $diagDetail = 'No IPv4 default gateway is configured on any active adapter.'
