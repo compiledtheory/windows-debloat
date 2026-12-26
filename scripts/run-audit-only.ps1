@@ -23,6 +23,7 @@ param(
     [switch]$IncludeSecurityConfig,
     [switch]$IncludePersistence,
     [switch]$IncludeAppHygiene,
+    [switch]$IncludeSecurityEvents,
     [ValidateRange(5, 300)]
     [int]$CpuSampleSeconds = 60,
     [ValidateRange(1, 90)]
@@ -98,6 +99,7 @@ try {
         audit_security_config  = if ($IncludeSecurityConfig)  { 'pending' } else { 'skipped' }
         audit_persistence      = if ($IncludePersistence)     { 'pending' } else { 'skipped' }
         audit_app_hygiene      = if ($IncludeAppHygiene)      { 'pending' } else { 'skipped' }
+        audit_security_events  = if ($IncludeSecurityEvents)  { 'pending' } else { 'skipped' }
     }
     $stepDetails = [ordered]@{}
     $failedChecks = New-Object System.Collections.Generic.List[object]
@@ -172,6 +174,7 @@ try {
     $secCfgObj  = if ($IncludeSecurityConfig)  { Invoke-JsonAuditCheck -StepName 'audit_security_config'  -ScriptFile 'audit-security-config.ps1'  -TempPrefix 'winspect_seccfg' } else { $null }
     $persistObj = if ($IncludePersistence)     { Invoke-JsonAuditCheck -StepName 'audit_persistence'      -ScriptFile 'audit-persistence.ps1'      -TempPrefix 'winspect_persist' } else { $null }
     $appHygObj  = if ($IncludeAppHygiene)      { Invoke-JsonAuditCheck -StepName 'audit_app_hygiene'      -ScriptFile 'audit-app-hygiene.ps1'      -TempPrefix 'winspect_apphyg' } else { $null }
+    $secEvtObj  = if ($IncludeSecurityEvents)  { Invoke-JsonAuditCheck -StepName 'audit_security_events'  -ScriptFile 'audit-security-events.ps1'  -TempPrefix 'winspect_secevt' -ExtraArgs @{ DaysBack = $DaysBack } } else { $null }
 
     # Structured findings + transparent score deductions + audit coverage
     $findings = New-Object System.Collections.Generic.List[object]
@@ -357,6 +360,7 @@ try {
     Add-Coverage 'Security Config (Security)' $(if ($steps['audit_security_config'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_security_config'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional Defender, FW, UAC, Secure Boot, BitLocker, SMBv1, RDP'
     Add-Coverage 'Persistence (Security)' $(if ($steps['audit_persistence'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_persistence'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional Run/Startup/Tasks/Services/WMI/Winlogon & signatures'
     Add-Coverage 'App Hygiene (Security)' $(if ($steps['audit_app_hygiene'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_app_hygiene'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional software, PUPs, remote access, offline risk & extensions'
+    Add-Coverage 'Security Events (Security)' $(if ($steps['audit_security_events'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_security_events'] -eq 'done') { 'Passed' } else { 'Failed' }) "Optional event-based security monitoring (last $DaysBack days)"
 
     if ($failedChecks.Count -gt 0) {
         foreach ($fc in $failedChecks) {
@@ -433,6 +437,7 @@ try {
         security_config   = $secCfgObj
         persistence       = $persistObj
         app_hygiene       = $appHygObj
+        security_events   = $secEvtObj
         manifest_path     = $manifestPath
         no_remediation    = $true
     }

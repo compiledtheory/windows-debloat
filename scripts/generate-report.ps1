@@ -30,6 +30,8 @@ param(
 
     [string]$AppHygienePath,
 
+    [string]$SecurityEventsPath,
+
     [string]$HistoryPath,
 
     [string]$MachineUuid,
@@ -57,6 +59,7 @@ $ne          = Import-SectionJson -Path $NetworkExposurePath -FallbackObj $ap -F
 $secCfg      = Import-SectionJson -Path $SecurityConfigPath  -FallbackObj $ap -FallbackProp 'security_config'  -Label 'Security config JSON'
 $persistData = Import-SectionJson -Path $PersistencePath     -FallbackObj $ap -FallbackProp 'persistence'      -Label 'Persistence JSON'
 $appHyg      = Import-SectionJson -Path $AppHygienePath      -FallbackObj $ap -FallbackProp 'app_hygiene'      -Label 'App hygiene JSON'
+$secEvt      = Import-SectionJson -Path $SecurityEventsPath  -FallbackObj $ap -FallbackProp 'security_events'  -Label 'Security events JSON'
 
 $isCombined  = ($null -ne $m) -and ($null -ne $ap) -and (-not $AuditOnly.IsPresent)
 $isAuditOnly = $AuditOnly.IsPresent -or ($null -eq $m)
@@ -1031,6 +1034,63 @@ if ($appHyg) {
 "@
 }
 
+$secEvtSection = ''
+if ($secEvt) {
+    $seLogRows = if (@($secEvt.inspected_logs).Count -gt 0) {
+        (@($secEvt.inspected_logs) | ForEach-Object {
+            $cls = if ($_.status -eq 'Unavailable') { 'warn' } else { 'ok' }
+            "<tr><td><strong>$(Esc $_.log_name)</strong></td><td><span class=`"$cls`">$(Esc $_.status)</span></td><td class=`"muted`">$(Esc $_.start_time) &rarr; $(Esc $_.end_time)</td><td class=`"num`">$(Esc $_.events_read)</td><td class=`"muted`">$(Esc $_.error)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="5" class="muted">No logs reported.</td></tr>' }
+
+    $seCatRows = if (@($secEvt.categories).Count -gt 0) {
+        (@($secEvt.categories) | ForEach-Object {
+            $cls = switch ([string]$_.status) { 'OK' { 'ok' } 'Warn' { 'warn' } 'Unavailable' { 'warn' } default { 'muted' } }
+            $cntTxt = if ($null -ne $_.count) { Esc "$($_.count)" } else { '&mdash;' }
+            "<tr><td><strong>$(Esc $_.category)</strong></td><td><span class=`"$cls`" style=`"font-weight:600;`">$(Esc $_.status)</span></td><td class=`"num`">$cntTxt</td><td class=`"muted`">$(Esc $_.detail)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="4" class="muted">No categories.</td></tr>' }
+
+    $seEvRows = if (@($secEvt.events).Count -gt 0) {
+        (@($secEvt.events) | ForEach-Object {
+            "<tr><td class=`"muted`">$(Esc $_.time)</td><td>$(Esc $_.log)</td><td class=`"num`">$(Esc $_.id)</td><td><strong>$(Esc $_.type)</strong></td><td class=`"muted`" style=`"font-size:0.74rem;`">$(Esc $_.detail)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="5" class="muted">No matching events captured in window.</td></tr>' }
+
+    $secEvtSection = @"
+      <div class="notice"><strong>Time Window:</strong> $(Esc $secEvt.start_time) &rarr; $(Esc $secEvt.end_time) ($(Esc $secEvt.days_back) days)</div>
+      <section class="kpis">
+        <div class="kpi"><div class="k">Logs Inspected</div><div class="v">$(Esc $secEvt.summary.logs_inspected)</div><div class="d">Security / Defender / FW</div></div>
+        <div class="kpi"><div class="k">Warnings</div><div class="v $(if([int]$secEvt.summary.warn_count -gt 0){'warn'}else{'ok'})">$(Esc $secEvt.summary.warn_count)</div><div class="d">review recommended</div></div>
+        <div class="kpi"><div class="k">Unavailable</div><div class="v $(if([int]$secEvt.summary.unavailable_count -gt 0){'warn'}else{'ok'})">$(Esc $secEvt.summary.unavailable_count)</div><div class="d">admin / disabled log</div></div>
+        <div class="kpi"><div class="k">Events Captured</div><div class="v">$(Esc $secEvt.summary.events_captured)</div><div class="d">bounded sample</div></div>
+      </section>
+      <h2>Event Categories</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Category</th><th>Status</th><th class="num">Count</th><th>Detail</th></tr></thead>
+          <tbody>$seCatRows</tbody>
+        </table>
+      </div>
+      <h2>Inspected Event Logs &amp; Time Ranges</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Log</th><th>Status</th><th>Time Range</th><th class="num">Read</th><th>Note / Error</th></tr></thead>
+          <tbody>$seLogRows</tbody>
+        </table>
+      </div>
+      <details>
+        <summary style="cursor:pointer;padding:8px 0;font-size:0.78rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Captured Events ($(@($secEvt.events).Count), up to 100)</summary>
+        <div class="card" style="padding:0;overflow:hidden;margin-top:6px;">
+          <table class="mini">
+            <thead><tr><th>Time</th><th>Log</th><th class="num">ID</th><th>Type</th><th>Detail</th></tr></thead>
+            <tbody>$seEvRows</tbody>
+          </table>
+        </div>
+      </details>
+"@
+}
+
 $compareSection = ''
 if ($historySnapshots.Count -gt 0) {
     $cmpRowsSb = New-Object Text.StringBuilder
@@ -1255,6 +1315,7 @@ $html = @"
   #tab-security:checked ~ label[for="tab-security"],
   #tab-persist:checked ~ label[for="tab-persist"],
   #tab-apphyg:checked ~ label[for="tab-apphyg"],
+  #tab-secevt:checked ~ label[for="tab-secevt"],
   #tab-compare:checked ~ label[for="tab-compare"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
   #tab-overview:checked ~ #panel-overview,
   #tab-perf:checked ~ #panel-perf,
@@ -1266,6 +1327,7 @@ $html = @"
   #tab-security:checked ~ #panel-security,
   #tab-persist:checked ~ #panel-persist,
   #tab-apphyg:checked ~ #panel-apphyg,
+  #tab-secevt:checked ~ #panel-secevt,
   #tab-compare:checked ~ #panel-compare { display:block; }
   .ov-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
   .ov-grid > div { display:flex; flex-direction:column; }
@@ -1431,7 +1493,7 @@ $html = @"
     <input class="tab-radio" type="radio" name="tab" id="tab-findings">
     <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-checks">
-    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($storageDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-storage`">`n    <label class=`"tab-lbl`" for=`"tab-storage`">Storage</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($persistSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-persist`">`n    <label class=`"tab-lbl`" for=`"tab-persist`">Persistence ($(Esc $persistData.summary.flagged_count) flagged)</label>" } else { '' })$(if ($appHygSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-apphyg`">`n    <label class=`"tab-lbl`" for=`"tab-apphyg`">App Hygiene ($([int]$appHyg.summary.risk_count + [int]$appHyg.summary.pup_count) flag)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
+    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($netDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-netdiag`">`n    <label class=`"tab-lbl`" for=`"tab-netdiag`">Network</label>" } else { '' })$(if ($storageDiagSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-storage`">`n    <label class=`"tab-lbl`" for=`"tab-storage`">Storage</label>" } else { '' })$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($securityConfigSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-security`">`n    <label class=`"tab-lbl`" for=`"tab-security`">Security Config ($(Esc $secCfg.summary.warn_count) warn)</label>" } else { '' })$(if ($persistSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-persist`">`n    <label class=`"tab-lbl`" for=`"tab-persist`">Persistence ($(Esc $persistData.summary.flagged_count) flagged)</label>" } else { '' })$(if ($appHygSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-apphyg`">`n    <label class=`"tab-lbl`" for=`"tab-apphyg`">App Hygiene ($([int]$appHyg.summary.risk_count + [int]$appHyg.summary.pup_count) flag)</label>" } else { '' })$(if ($secEvtSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-secevt`">`n    <label class=`"tab-lbl`" for=`"tab-secevt`">Security Events ($(Esc $secEvt.summary.warn_count) warn)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
     <div class="tab-bar-line"></div>
 
     <div class="tab-panel" id="panel-overview">
@@ -1536,6 +1598,11 @@ $persistSection
 
     <div class="tab-panel" id="panel-apphyg">
 $appHygSection
+    </div>
+"@ } else { '' })$(if ($secEvtSection) { @"
+
+    <div class="tab-panel" id="panel-secevt">
+$secEvtSection
     </div>
 "@ } else { '' })$(if ($compareSection) { @"
 
