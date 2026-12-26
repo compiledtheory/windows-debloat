@@ -41,7 +41,7 @@ if ($env:WINSPECT_AUDIT_ONLY -eq '1') {
 }
 
 # 1. Check AC Power status (for Firmware safety guard)
-# Use root\wmi BatteryStatus.PowerOnline first — accurate even when battery is
+# Use root\wmi BatteryStatus.PowerOnline first - accurate even when battery is
 # 100% charged or held at 60/80% by OEM Battery Health Charging (ASUS/Lenovo).
 $batteries = @(Get-CimInstance Win32_Battery)
 $onAC = $true

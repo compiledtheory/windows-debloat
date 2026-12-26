@@ -47,104 +47,21 @@ function Resolve-FsPath([string]$Path) {
     return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 }
 
+. (Join-Path (Join-Path $PSScriptRoot 'lib') 'common.ps1')
+
 if (-not $ManifestPath -and -not $HealthMetricsPath -and -not $AuditPayloadPath) {
     throw "Specify -ManifestPath, -HealthMetricsPath (with -AuditOnly), -AuditPayloadPath (with -AuditOnly), or a combination."
 }
 
-$m = $null
-if ($ManifestPath) {
-    $ManifestPath = Resolve-FsPath $ManifestPath
-    if (-not (Test-Path -LiteralPath $ManifestPath)) {
-        throw "Manifest not found: $ManifestPath"
-    }
-    $m = [IO.File]::ReadAllText($ManifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-}
-
-$ap = $null
-if ($AuditPayloadPath) {
-    $AuditPayloadPath = Resolve-FsPath $AuditPayloadPath
-    if (-not (Test-Path -LiteralPath $AuditPayloadPath)) {
-        throw "Audit payload JSON not found: $AuditPayloadPath"
-    }
-    $ap = [IO.File]::ReadAllText($AuditPayloadPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-}
-
-$hm = $null
-if ($HealthMetricsPath) {
-    $HealthMetricsPath = Resolve-FsPath $HealthMetricsPath
-    if (-not (Test-Path -LiteralPath $HealthMetricsPath)) {
-        throw "Health metrics JSON not found: $HealthMetricsPath"
-    }
-    $hm = [IO.File]::ReadAllText($HealthMetricsPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-} elseif ($ap -and $ap.health_metrics) {
-    $hm = $ap.health_metrics
-}
-
-$netDiag = $null
-if ($NetworkDiagPath) {
-    $NetworkDiagPath = Resolve-FsPath $NetworkDiagPath
-    if (-not (Test-Path -LiteralPath $NetworkDiagPath)) {
-        throw "Network diagnostics JSON not found: $NetworkDiagPath"
-    }
-    $netDiag = [IO.File]::ReadAllText($NetworkDiagPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-} elseif ($ap -and $ap.PSObject.Properties['network_diag'] -and $ap.network_diag) {
-    $netDiag = $ap.network_diag
-}
-
-$stDiag = $null
-if ($StorageDiagPath) {
-    $StorageDiagPath = Resolve-FsPath $StorageDiagPath
-    if (-not (Test-Path -LiteralPath $StorageDiagPath)) {
-        throw "Storage diagnostics JSON not found: $StorageDiagPath"
-    }
-    $stDiag = [IO.File]::ReadAllText($StorageDiagPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-} elseif ($ap -and $ap.PSObject.Properties['storage_diag'] -and $ap.storage_diag) {
-    $stDiag = $ap.storage_diag
-}
-
-$ne = $null
-if ($NetworkExposurePath) {
-    $NetworkExposurePath = Resolve-FsPath $NetworkExposurePath
-    if (-not (Test-Path -LiteralPath $NetworkExposurePath)) {
-        throw "Network exposure JSON not found: $NetworkExposurePath"
-    }
-    $ne = [IO.File]::ReadAllText($NetworkExposurePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-} elseif ($ap -and $ap.PSObject.Properties['network_exposure'] -and $ap.network_exposure) {
-    $ne = $ap.network_exposure
-}
-
-$secCfg = $null
-if ($SecurityConfigPath) {
-    $SecurityConfigPath = Resolve-FsPath $SecurityConfigPath
-    if (-not (Test-Path -LiteralPath $SecurityConfigPath)) {
-        throw "Security config JSON not found: $SecurityConfigPath"
-    }
-    $secCfg = [IO.File]::ReadAllText($SecurityConfigPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-} elseif ($ap -and $ap.PSObject.Properties['security_config'] -and $ap.security_config) {
-    $secCfg = $ap.security_config
-}
-
-$persistData = $null
-if ($PersistencePath) {
-    $PersistencePath = Resolve-FsPath $PersistencePath
-    if (-not (Test-Path -LiteralPath $PersistencePath)) {
-        throw "Persistence JSON not found: $PersistencePath"
-    }
-    $persistData = [IO.File]::ReadAllText($PersistencePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-} elseif ($ap -and $ap.PSObject.Properties['persistence'] -and $ap.persistence) {
-    $persistData = $ap.persistence
-}
-
-$appHyg = $null
-if ($AppHygienePath) {
-    $AppHygienePath = Resolve-FsPath $AppHygienePath
-    if (-not (Test-Path -LiteralPath $AppHygienePath)) {
-        throw "App hygiene JSON not found: $AppHygienePath"
-    }
-    $appHyg = [IO.File]::ReadAllText($AppHygienePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-} elseif ($ap -and $ap.PSObject.Properties['app_hygiene'] -and $ap.app_hygiene) {
-    $appHyg = $ap.app_hygiene
-}
+$m           = Import-SectionJson -Path $ManifestPath        -Label 'Manifest'
+$ap          = Import-SectionJson -Path $AuditPayloadPath    -Label 'Audit payload JSON'
+$hm          = Import-SectionJson -Path $HealthMetricsPath   -FallbackObj $ap -FallbackProp 'health_metrics'   -Label 'Health metrics JSON'
+$netDiag     = Import-SectionJson -Path $NetworkDiagPath     -FallbackObj $ap -FallbackProp 'network_diag'     -Label 'Network diagnostics JSON'
+$stDiag      = Import-SectionJson -Path $StorageDiagPath     -FallbackObj $ap -FallbackProp 'storage_diag'     -Label 'Storage diagnostics JSON'
+$ne          = Import-SectionJson -Path $NetworkExposurePath -FallbackObj $ap -FallbackProp 'network_exposure' -Label 'Network exposure JSON'
+$secCfg      = Import-SectionJson -Path $SecurityConfigPath  -FallbackObj $ap -FallbackProp 'security_config'  -Label 'Security config JSON'
+$persistData = Import-SectionJson -Path $PersistencePath     -FallbackObj $ap -FallbackProp 'persistence'      -Label 'Persistence JSON'
+$appHyg      = Import-SectionJson -Path $AppHygienePath      -FallbackObj $ap -FallbackProp 'app_hygiene'      -Label 'App hygiene JSON'
 
 $isCombined  = ($null -ne $m) -and ($null -ne $ap) -and (-not $AuditOnly.IsPresent)
 $isAuditOnly = $AuditOnly.IsPresent -or ($null -eq $m)
@@ -531,7 +448,7 @@ $bootCardHtml
 $titleLabel = if ($isAuditOnly) { "Read-Only Audit &mdash; $(Esc $hostName)" } else { "Debloat Report &mdash; $(Esc $hostName)" }
 $badgeText  = if ($isAuditOnly) { 'Read-only' } else { [string]$m.status }
 $badgeClass = if ($isAuditOnly) { 'pill-ok' } elseif ($m.status -eq 'completed') { 'pill-ok' } else { 'pill-warn' }
-$subDate    = if ($ap -and $ap.timestamp) { try { ([datetime]$ap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { $ap.timestamp } } else { Get-Date -Format 'yyyy-MM-dd HH:mm' }
+$subDate    = if ($ap -and $ap.timestamp) { try { ([datetime]$ap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { Esc $ap.timestamp } } else { Get-Date -Format 'yyyy-MM-dd HH:mm' }
 $subLine    = if ($isCombined) { "$(Esc $ap.os_version) &bull; Mode: $(Esc $m.mode) &bull; $subDate" } elseif ($ap) { "$(Esc $ap.os_version) &bull; Audit-only &bull; $subDate" } elseif ($m) { "Mode: $(Esc $m.mode) &bull; Target: $(Esc $m.target) &bull; $subDate" } else { "Audit-only &bull; $subDate" }
 
 $auditOnlyBanner = ''
@@ -549,7 +466,7 @@ if ($ap) {
             foreach ($fi in $g.Group) {
                 $sc = switch ($fi.severity) { 'high' { 'fail' } 'medium' { 'warn' } default { 'muted' } }
                 $tempTxt = if ($fi.temporal) { [string]$fi.temporal } else { 'current' }
-                [void]$grpSb.AppendLine("<tr><td><span class=`"$sc`" style=`"font-weight:600;`">$(Esc $fi.severity.ToUpper())</span></td><td><strong>$(Esc $fi.title)</strong></td><td class=`"muted`">$(Esc $tempTxt)</td><td class=`"muted`">$(Esc $fi.evidence)</td><td>$(Esc $fi.recommendation)</td></tr>")
+                [void]$grpSb.AppendLine("<tr><td><span class=`"$sc`" style=`"font-weight:600;`">$(Esc (([string]$fi.severity).ToUpper()))</span></td><td><strong>$(Esc $fi.title)</strong></td><td class=`"muted`">$(Esc $tempTxt)</td><td class=`"muted`">$(Esc $fi.evidence)</td><td>$(Esc $fi.recommendation)</td></tr>")
             }
             [void]$grpSb.AppendLine('</tbody></table></div>')
         }
@@ -1234,7 +1151,7 @@ $(& $fmtList $errResolved 'ok' '-')</ul>
             $isAct = $latestKeys -contains ("{0}|{1}" -f $r.category.Trim().ToLowerInvariant(), $r.title.Trim().ToLowerInvariant())
             $stHtml = if ($isAct) { '<span class="warn" style="font-weight:600;">Active</span>' } else { '<span class="ok">Resolved</span>' }
             $sevCls = switch ($r.severity) { 'high' { 'fail' } 'medium' { 'warn' } default { 'muted' } }
-            [void]$recRows.AppendLine("<tr><td><span class=`"$sevCls`" style=`"font-weight:600;`">$(Esc $r.severity.ToUpper())</span></td><td><strong>$(Esc $r.title)</strong></td><td class=`"muted`">$(Esc $r.category)</td><td class=`"num`">$($r.count) / $($historySnapshots.Count)</td><td class=`"muted`">$(Esc $r.first) &rarr; $(Esc $r.last)</td><td>$stHtml</td></tr>")
+            [void]$recRows.AppendLine("<tr><td><span class=`"$sevCls`" style=`"font-weight:600;`">$(Esc (([string]$r.severity).ToUpper()))</span></td><td><strong>$(Esc $r.title)</strong></td><td class=`"muted`">$(Esc $r.category)</td><td class=`"num`">$($r.count) / $($historySnapshots.Count)</td><td class=`"muted`">$(Esc $r.first) &rarr; $(Esc $r.last)</td><td>$stHtml</td></tr>")
         }
         [void]$cmpRowsSb.AppendLine(@"
       <h2>Recurring Problems <span>Seen in 2+ saved audits</span></h2>
@@ -1260,19 +1177,24 @@ $($recRows.ToString())
             'debloat-before' { 'warn' }
             default          { 'muted' }
         }
-        $scVal   = if ($null -ne $sm.health_score)     { "$($sm.health_score)" } else { '&mdash;' }
-        $ramVal  = if ($null -ne $sm.free_ram_mb)      { "$($sm.free_ram_mb) MB" } else { '&mdash;' }
-        $comVal  = if ($null -ne $sm.commit_pct)       { "$($sm.commit_pct)%" } else { '&mdash;' }
-        $cpuVal  = if ($null -ne $sm.idle_cpu_avg_pct) { "$($sm.idle_cpu_avg_pct)%" } else { '&mdash;' }
-        $diskVal = if ($null -ne $sm.c_free_gb)        { "$($sm.c_free_gb) GB" } else { '&mdash;' }
-        $bootVal = if ($null -ne $sm.boot_time_s)      { "$($sm.boot_time_s)s" } else { '&mdash;' }
-        $crVal   = if ($null -ne $sm.app_crashes)      { "$($sm.app_crashes)" } else { '&mdash;' }
+        $scVal   = if ($null -ne $sm.health_score)     { Esc "$($sm.health_score)" } else { '&mdash;' }
+        $ramVal  = if ($null -ne $sm.free_ram_mb)      { Esc "$($sm.free_ram_mb) MB" } else { '&mdash;' }
+        $comVal  = if ($null -ne $sm.commit_pct)       { Esc "$($sm.commit_pct)%" } else { '&mdash;' }
+        $cpuVal  = if ($null -ne $sm.idle_cpu_avg_pct) { Esc "$($sm.idle_cpu_avg_pct)%" } else { '&mdash;' }
+        $diskVal = if ($null -ne $sm.c_free_gb)        { Esc "$($sm.c_free_gb) GB" } else { '&mdash;' }
+        $bootVal = if ($null -ne $sm.boot_time_s)      { Esc "$($sm.boot_time_s)s" } else { '&mdash;' }
+        $crVal   = if ($null -ne $sm.app_crashes)      { Esc "$($sm.app_crashes)" } else { '&mdash;' }
         $rpProp  = $sn.PSObject.Properties['report_path']
         $rpHtml  = if ($rpProp -and $rpProp.Value) {
-            $uriPath = ([string]$rpProp.Value -replace '\\', '/')
-            "<a href=`"file:///$uriPath`" style=`"color:var(--accent);text-decoration:none;`">View</a>"
+            $rawRp = [string]$rpProp.Value
+            $safeHref = try {
+                ([Uri]$rawRp).AbsoluteUri
+            } catch {
+                'file:///' + [Uri]::EscapeUriString(($rawRp -replace '\\', '/'))
+            }
+            "<a href=`"$(Esc $safeHref)`" style=`"color:var(--accent);text-decoration:none;`">View</a>"
         } else { '<span class="muted">&mdash;</span>' }
-        [void]$histRows.AppendLine("<tr><td>$tsStr</td><td><span class=`"$kindCls`" style=`"font-weight:600;`">$(Esc $sn.kind)</span></td><td class=`"num`">$scVal</td><td class=`"num`">$ramVal</td><td class=`"num`">$comVal</td><td class=`"num`">$cpuVal</td><td class=`"num`">$diskVal</td><td class=`"num`">$bootVal</td><td class=`"num`">$crVal</td><td class=`"num`">$rpHtml</td></tr>")
+        [void]$histRows.AppendLine("<tr><td>$(Esc $tsStr)</td><td><span class=`"$kindCls`" style=`"font-weight:600;`">$(Esc $sn.kind)</span></td><td class=`"num`">$scVal</td><td class=`"num`">$ramVal</td><td class=`"num`">$comVal</td><td class=`"num`">$cpuVal</td><td class=`"num`">$diskVal</td><td class=`"num`">$bootVal</td><td class=`"num`">$crVal</td><td class=`"num`">$rpHtml</td></tr>")
     }
 
     $compareSection = @"
@@ -1488,7 +1410,7 @@ $html = @"
       $ovFindingsRows = if (@($ap.findings).Count -gt 0) {
           (@($ap.findings) | Select-Object -First 8 | ForEach-Object {
               $sc = switch ($_.severity) { 'high' { 'fail' } 'medium' { 'warn' } default { 'muted' } }
-              "<tr><td><span class=`"$sc`" style=`"font-weight:600;`">$(Esc $_.severity.ToUpper())</span></td><td><strong>$(Esc $_.title)</strong></td><td class=`"muted`">$(Esc $_.category)</td></tr>"
+              "<tr><td><span class=`"$sc`" style=`"font-weight:600;`">$(Esc (([string]$_.severity).ToUpper()))</span></td><td><strong>$(Esc $_.title)</strong></td><td class=`"muted`">$(Esc $_.category)</td></tr>"
           }) -join "`n"
       } else { '<tr><td colspan="3" class="muted">No issues flagged.</td></tr>' }
       $ovCpu = if ($hm) { "$($hm.idle_cpu.avg_cpu_pct)% avg / $($hm.idle_cpu.peak_cpu_pct)% peak" } else { 'N/A' }

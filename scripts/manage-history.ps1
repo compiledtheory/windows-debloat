@@ -74,13 +74,18 @@ function Write-AtomicJson([string]$Path, $Object) {
     }
     $tmp = "$Path.tmp.$PID"
     $bak = "$Path.bak"
-    $json = $Object | ConvertTo-Json -Depth 9
-    [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
-    if (Test-Path -LiteralPath $Path) {
-        [IO.File]::Replace($tmp, $Path, $bak, $true)
-        if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
-    } else {
-        [IO.File]::Move($tmp, $Path)
+    try {
+        $json = $Object | ConvertTo-Json -Depth 9
+        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
+        if (Test-Path -LiteralPath $Path) {
+            [IO.File]::Replace($tmp, $Path, $bak, $true)
+            if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
+        } else {
+            [IO.File]::Move($tmp, $Path)
+        }
+    } catch {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+        throw
     }
 }
 
@@ -247,7 +252,7 @@ if ($mf) {
 
 $mScore    = if ($null -ne $HealthScore) { $HealthScore } elseif ($ap -and $null -ne (Get-Prop $ap 'health_score')) { Get-Prop $ap 'health_score' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'health_score')) { Get-Prop $mfMetrics 'health_score' } else { $null }
 $mFreeRam  = if ($null -ne $FreeRamMb) { $FreeRamMb } elseif ($mem -and $null -ne (Get-Prop $mem 'available_mb')) { [int][math]::Round([double](Get-Prop $mem 'available_mb'), 0) } elseif ($ap -and $null -ne (Get-Prop $ap 'free_ram_mb')) { Get-Prop $ap 'free_ram_mb' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'free_ram_mb')) { Get-Prop $mfMetrics 'free_ram_mb' } else { $null }
-$mTotalRam = if ($null -ne $TotalRamGb) { $TotalRamGb } elseif ($mem -and $null -ne (Get-Prop $mem 'total_mb')) { [math]::Round([double](Get-Prop $mem 'total_mb') / 1024, 2) } elseif ($ap -and $null -ne (Get-Prop $ap 'total_ram_gb')) { Get-Prop $ap 'total_ram_gb' } else { $null }
+$mTotalRam = if ($null -ne $TotalRamGb) { $TotalRamGb } elseif ($mem -and $null -ne (Get-Prop $mem 'total_ram_mb')) { [math]::Round([double](Get-Prop $mem 'total_ram_mb') / 1024, 2) } elseif ($mem -and $null -ne (Get-Prop $mem 'total_mb')) { [math]::Round([double](Get-Prop $mem 'total_mb') / 1024, 2) } elseif ($ap -and $null -ne (Get-Prop $ap 'total_ram_gb')) { Get-Prop $ap 'total_ram_gb' } else { $null }
 $mCFreeGb  = if ($null -ne $CFreeGb) { $CFreeGb } elseif ($ap -and $null -ne (Get-Prop $ap 'c_free_gb')) { Get-Prop $ap 'c_free_gb' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'c_free_gb')) { Get-Prop $mfMetrics 'c_free_gb' } else { $null }
 $mCFreePct = if ($null -ne $CFreePct) { $CFreePct } elseif ($ap -and $null -ne (Get-Prop $ap 'c_free_pct')) { Get-Prop $ap 'c_free_pct' } else { $null }
 $mBootS    = if ($null -ne $BootTimeS) { $BootTimeS } elseif ($boot -and $null -ne (Get-Prop $boot 'latest_boot_s')) { Get-Prop $boot 'latest_boot_s' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'boot_time_s')) { Get-Prop $mfMetrics 'boot_time_s' } else { $null }

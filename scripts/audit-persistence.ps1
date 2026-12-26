@@ -63,6 +63,26 @@ function Get-SigStatus([string]$ExePath) {
 
 $flagged = New-Object System.Collections.Generic.List[object]
 
+$sysRootEsc = [regex]::Escape($env:SystemRoot)
+
+function New-PersistenceEntry([string]$Source, [string]$Name, [string]$Command, [string]$ExePath, [switch]$FlagMissing) {
+    $sig = Get-SigStatus $ExePath
+    $flags = New-Object System.Collections.Generic.List[string]
+    if ($sig -in @('NotSigned', 'HashMismatch', 'NotTrusted', 'UnknownError')) { [void]$flags.Add("Sig:$sig") }
+    if (Test-UnusualPath $Command) { [void]$flags.Add('UnusualPath') }
+    if ($FlagMissing -and $sig -eq 'Missing') { [void]$flags.Add('MissingTarget') }
+    $entry = [PSCustomObject]@{
+        source    = $Source
+        name      = $Name
+        command   = $Command
+        exe_path  = $ExePath
+        signature = $sig
+        flags     = ($flags.ToArray() -join ', ')
+    }
+    if ($flags.Count -gt 0) { [void]$script:flagged.Add($entry) }
+    return $entry
+}
+
 # --- 1. Registry Run & RunOnce Entries ---
 $runEntries = New-Object System.Collections.Generic.List[object]
 $runKeys = @(
@@ -81,22 +101,7 @@ foreach ($rk in $runKeys) {
                 if ($p.Name -like 'PS*') { continue }
                 $cmd = [string]$p.Value
                 $exe = Resolve-ExePath $cmd
-                $sig = Get-SigStatus $exe
-                $flags = New-Object System.Collections.Generic.List[string]
-                if ($sig -in @('NotSigned', 'HashMismatch', 'NotTrusted', 'UnknownError')) { [void]$flags.Add("Sig:$sig") }
-                if (Test-UnusualPath $cmd) { [void]$flags.Add('UnusualPath') }
-                if ($sig -eq 'Missing') { [void]$flags.Add('MissingTarget') }
-
-                $item = [PSCustomObject]@{
-                    source    = $rk.Label
-                    name      = $p.Name
-                    command   = $cmd
-                    exe_path  = $exe
-                    signature = $sig
-                    flags     = ($flags.ToArray() -join ', ')
-                }
-                [void]$runEntries.Add($item)
-                if ($flags.Count -gt 0) { [void]$flagged.Add($item) }
+                [void]$runEntries.Add((New-PersistenceEntry -Source $rk.Label -Name $p.Name -Command $cmd -ExePath $exe -FlagMissing))
             }
         }
     }
@@ -108,34 +113,28 @@ $startupDirs = @(
     @{ Label = 'UserStartup';   Path = [Environment]::GetFolderPath('Startup') }
     @{ Label = 'CommonStartup'; Path = [Environment]::GetFolderPath('CommonStartup') }
 )
-foreach ($sd in $startupDirs) {
-    if ($sd.Path -and (Test-Path -LiteralPath $sd.Path)) {
-        Get-ChildItem -LiteralPath $sd.Path -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -ne 'desktop.ini' } |
-            ForEach-Object {
-                $target = $_.FullName
-                if ($_.Extension -eq '.lnk') {
-                    try {
-                        $ws = New-Object -ComObject WScript.Shell
-                        $sc = $ws.CreateShortcut($_.FullName)
-                        if ($sc.TargetPath) { $target = $sc.TargetPath }
-                    } catch { }
+$wshShell = $null
+try {
+    foreach ($sd in $startupDirs) {
+        if ($sd.Path -and (Test-Path -LiteralPath $sd.Path)) {
+            Get-ChildItem -LiteralPath $sd.Path -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -ne 'desktop.ini' } |
+                ForEach-Object {
+                    $target = $_.FullName
+                    if ($_.Extension -eq '.lnk') {
+                        try {
+                            if (-not $wshShell) { $wshShell = New-Object -ComObject WScript.Shell }
+                            $lnk = $wshShell.CreateShortcut($_.FullName)
+                            if ($lnk.TargetPath) { $target = $lnk.TargetPath }
+                        } catch { }
+                    }
+                    [void]$startupFiles.Add((New-PersistenceEntry -Source $sd.Label -Name $_.Name -Command $target -ExePath $target))
                 }
-                $sig = Get-SigStatus $target
-                $flags = New-Object System.Collections.Generic.List[string]
-                if ($sig -in @('NotSigned', 'HashMismatch', 'NotTrusted', 'UnknownError')) { [void]$flags.Add("Sig:$sig") }
-                if (Test-UnusualPath $target) { [void]$flags.Add('UnusualPath') }
-                $item = [PSCustomObject]@{
-                    source    = $sd.Label
-                    name      = $_.Name
-                    command   = $target
-                    exe_path  = $target
-                    signature = $sig
-                    flags     = ($flags.ToArray() -join ', ')
-                }
-                [void]$startupFiles.Add($item)
-                if ($flags.Count -gt 0) { [void]$flagged.Add($item) }
-            }
+        }
+    }
+} finally {
+    if ($wshShell) {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wshShell)
     }
 }
 
@@ -144,22 +143,14 @@ $tasksList = New-Object System.Collections.Generic.List[object]
 Get-ScheduledTask -ErrorAction SilentlyContinue |
     Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and $_.State -ne 'Disabled' } |
     ForEach-Object {
-        $act = ($_.Actions | ForEach-Object { ("$($_.Execute) $($_.Arguments)").Trim() }) -join ' ; '
-        $exe = Resolve-ExePath ($_.Actions | Select-Object -First 1 -ExpandProperty Execute)
-        $sig = Get-SigStatus $exe
-        $flags = New-Object System.Collections.Generic.List[string]
-        if ($sig -in @('NotSigned', 'HashMismatch', 'NotTrusted', 'UnknownError')) { [void]$flags.Add("Sig:$sig") }
-        if (Test-UnusualPath $act) { [void]$flags.Add('UnusualPath') }
-        $item = [PSCustomObject]@{
-            source    = 'ScheduledTask'
-            name      = "$($_.TaskPath)$($_.TaskName)"
-            command   = $act
-            exe_path  = $exe
-            signature = $sig
-            flags     = ($flags.ToArray() -join ', ')
-        }
-        [void]$tasksList.Add($item)
-        if ($flags.Count -gt 0) { [void]$flagged.Add($item) }
+        $firstAct = $_.Actions | Select-Object -First 1
+        $act = ($_.Actions | ForEach-Object {
+            if ($_.PSObject.Properties['Execute'] -and $_.Execute) { ("$($_.Execute) $($_.Arguments)").Trim() }
+            elseif ($_.PSObject.Properties['ClassId'] -and $_.ClassId) { "COM:$($_.ClassId)" }
+            else { '' }
+        }) -join ' ; '
+        $exe = if ($firstAct -and $firstAct.PSObject.Properties['Execute'] -and $firstAct.Execute) { Resolve-ExePath ([string]$firstAct.Execute) } else { '' }
+        [void]$tasksList.Add((New-PersistenceEntry -Source 'ScheduledTask' -Name "$($_.TaskPath)$($_.TaskName)" -Command $act -ExePath $exe))
     }
 
 # --- 4. Non-svchost Automatic Windows Services ---
@@ -168,22 +159,9 @@ Get-CimInstance -ClassName Win32_Service -Filter "StartMode = 'Auto'" -ErrorActi
     Where-Object { $_.PathName -and $_.PathName -notmatch 'svchost\.exe' } |
     ForEach-Object {
         $exe = Resolve-ExePath ([string]$_.PathName)
-        $isWin = ($exe -match '^C:\\Windows\\')
+        $isWin = ($exe -match "^${sysRootEsc}\\")
         if (-not $isWin) {
-            $sig = Get-SigStatus $exe
-            $flags = New-Object System.Collections.Generic.List[string]
-            if ($sig -in @('NotSigned', 'HashMismatch', 'NotTrusted', 'UnknownError')) { [void]$flags.Add("Sig:$sig") }
-            if (Test-UnusualPath ([string]$_.PathName)) { [void]$flags.Add('UnusualPath') }
-            $item = [PSCustomObject]@{
-                source    = 'AutoService'
-                name      = [string]$_.Name
-                command   = [string]$_.PathName
-                exe_path  = $exe
-                signature = $sig
-                flags     = ($flags.ToArray() -join ', ')
-            }
-            [void]$svcList.Add($item)
-            if ($flags.Count -gt 0) { [void]$flagged.Add($item) }
+            [void]$svcList.Add((New-PersistenceEntry -Source 'AutoService' -Name ([string]$_.Name) -Command ([string]$_.PathName) -ExePath $exe))
         }
     }
 
@@ -227,7 +205,7 @@ try {
                 command   = [string]$f.Query
                 exe_path  = ''
                 signature = 'N/A'
-                flags     = if ($binds | Where-Object { [string]$_.Filter -match [regex]::Escape([string]$f.Name) }) { 'Bound' } else { '' }
+                flags     = if ($binds | Where-Object { [string]$_.Filter -match ('Name="' + [regex]::Escape([string]$f.Name) + '"') }) { 'Bound' } else { '' }
             })
         }
     }
@@ -243,7 +221,7 @@ $wlAnomalies = New-Object System.Collections.Generic.List[string]
 if ($wlShell -and $wlShell.Trim().ToLowerInvariant() -ne 'explorer.exe') {
     [void]$wlAnomalies.Add("Non-default Winlogon Shell: '$wlShell'")
 }
-if ($wlUserinit -and $wlUserinit -notmatch '^C:\\Windows\\system32\\userinit\.exe,?$') {
+if ($wlUserinit -and $wlUserinit -notmatch "^${sysRootEsc}\\system32\\userinit\.exe,?$") {
     [void]$wlAnomalies.Add("Non-default Winlogon Userinit: '$wlUserinit'")
 }
 if ($wlNotify) {

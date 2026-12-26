@@ -85,7 +85,7 @@ foreach ($a in $sortedApps) {
         [void]$riskApps.Add([PSCustomObject]@{ category = 'LegacyRisk'; name = $n; version = $v; publisher = $a.publisher; reason = 'Legacy Java updater; verify JRE version/necessity' })
     } elseif ($n -match '(?i)WinRAR' -and $v -match '^(?:[1-5]\.|6\.(?:0|1|2[0-2]))') {
         [void]$riskApps.Add([PSCustomObject]@{ category = 'KnownCVE'; name = $n; version = $v; publisher = $a.publisher; reason = 'WinRAR < 6.23 (CVE-2023-38831 class risk)' })
-    } elseif ($n -match '(?i)7-Zip' -and $v -match '^(?:1[0-9]|2[0-3])\.') {
+    } elseif ($n -match '(?i)7-Zip' -and $v -match '^(?:[1-9]|1[0-9]|2[0-3])\.') {
         [void]$riskApps.Add([PSCustomObject]@{ category = 'KnownCVE'; name = $n; version = $v; publisher = $a.publisher; reason = '7-Zip < 24.x (update recommended for CVE fixes)' })
     } elseif ($n -match '(?i)Python 3\.([0-9]|1[0-1])\.' -or $n -match '(?i)OpenSSL 1\.0\.') {
         [void]$riskApps.Add([PSCustomObject]@{ category = 'LegacyRisk'; name = $n; version = $v; publisher = $a.publisher; reason = 'Older runtime branch; review security support status' })
@@ -124,26 +124,26 @@ $sensitiveDirs = @(
     @{ Label = 'Public';    Path = 'C:\Users\Public' }
 )
 $sigCount = 0
-foreach ($sd in $sensitiveDirs) {
+:outerSig foreach ($sd in $sensitiveDirs) {
     if ($sd.Path -and (Test-Path -LiteralPath $sd.Path)) {
-        Get-ChildItem -LiteralPath $sd.Path -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Extension.ToLowerInvariant() -in @('.exe', '.dll', '.msi', '.ps1') } |
-            ForEach-Object {
-                if ($sigCount -ge $MaxSignatureChecks) { return }
-                $sigCount++
-                try {
-                    $sig = Get-AuthenticodeSignature -LiteralPath $_.FullName -ErrorAction Stop
-                    if ($sig.Status -ne 'Valid') {
-                        [void]$unsignedList.Add([PSCustomObject]@{
-                            location  = $sd.Label
-                            name      = $_.Name
-                            path      = $_.FullName
-                            signature = [string]$sig.Status
-                            size_mb   = [math]::Round($_.Length / 1MB, 2)
-                        })
-                    }
-                } catch { }
-            }
+        $files = @(Get-ChildItem -LiteralPath $sd.Path -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension.ToLowerInvariant() -in @('.exe', '.dll', '.msi', '.ps1') })
+        foreach ($f in $files) {
+            if ($sigCount -ge $MaxSignatureChecks) { break outerSig }
+            $sigCount++
+            try {
+                $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName -ErrorAction Stop
+                if ($sig.Status -ne 'Valid') {
+                    [void]$unsignedList.Add([PSCustomObject]@{
+                        location  = $sd.Label
+                        name      = $f.Name
+                        path      = $f.FullName
+                        signature = [string]$sig.Status
+                        size_mb   = [math]::Round($f.Length / 1MB, 2)
+                    })
+                }
+            } catch { }
+        }
     }
 }
 
@@ -161,6 +161,10 @@ foreach ($b in $browsers) {
     if (-not (Test-Path -LiteralPath $b.Root)) { continue }
     $profiles = @(Get-ChildItem -LiteralPath $b.Root -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })
+    # Opera / Opera GX store Extensions directly in the root profile folder
+    if ($b.Name -like 'Opera*' -and (Test-Path -LiteralPath (Join-Path $b.Root 'Extensions'))) {
+        $profiles += Get-Item -LiteralPath $b.Root
+    }
     foreach ($pr in $profiles) {
         $extDir = Join-Path $pr.FullName 'Extensions'
         if (-not (Test-Path -LiteralPath $extDir)) { continue }

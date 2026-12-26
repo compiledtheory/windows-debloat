@@ -127,6 +127,7 @@ $providers = @('Ntfs', 'disk', 'storahci', 'stornvme', 'atapi', 'partmgr', 'vols
 $eventsList = New-Object System.Collections.Generic.List[object]
 $ntfsErrCount = 0
 $storageErrCount = 0
+$eventsError = $null
 
 try {
     $rawEv = @(Get-WinEvent -FilterHashtable @{
@@ -134,7 +135,7 @@ try {
         ProviderName = $providers
         Level        = @(1, 2, 3)
         StartTime    = $since
-    } -MaxEvents 25 -ErrorAction SilentlyContinue)
+    } -MaxEvents 25 -ErrorAction Stop)
     foreach ($ev in $rawEv) {
         $prov = [string]$ev.ProviderName
         if ($prov -eq 'Ntfs') { $ntfsErrCount++ } else { $storageErrCount++ }
@@ -148,19 +149,25 @@ try {
             message  = $msgOne
         })
     }
-} catch { }
+} catch {
+    # Get-WinEvent throws "No events were found" when query matches 0 rows
+    if ($_.Exception.Message -notmatch 'No events were found|Nie znaleziono') {
+        $eventsError = "Unavailable ($($_.Exception.Message.Trim()))"
+    }
+}
 
 $result = [PSCustomObject]@{
     timestamp = (Get-Date).ToString('o')
     hostname  = $env:COMPUTERNAME
     days_back = $DaysBack
     note      = $note
+    events_error = $eventsError
     summary   = [PSCustomObject]@{
         disk_count         = $disksList.Count
         volume_count       = $volumesList.Count
-        ntfs_event_count   = $ntfsErrCount
-        storage_event_count= $storageErrCount
-        total_events       = $eventsList.Count
+        ntfs_event_count   = if ($eventsError) { $null } else { $ntfsErrCount }
+        storage_event_count= if ($eventsError) { $null } else { $storageErrCount }
+        total_events       = if ($eventsError) { $null } else { $eventsList.Count }
     }
     disks       = $disksList.ToArray()
     performance = $perfList

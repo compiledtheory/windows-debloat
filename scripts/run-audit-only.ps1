@@ -27,9 +27,13 @@ param(
     [int]$CpuSampleSeconds = 60,
     [ValidateRange(1, 90)]
     [int]$DaysBack = 30,
-    [string]$RunsDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'runs'),
+    [string]$RunsDir,
     [string]$OutPath
 )
+
+if (-not $RunsDir) {
+    $RunsDir = Join-Path (Split-Path $PSScriptRoot -Parent) 'runs'
+}
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Continue'
@@ -103,98 +107,74 @@ try {
         if (-not (Test-Path -LiteralPath $fullPath)) {
             $steps[$StepName] = 'failed'
             $errMsg = "Script not found: $fullPath"
-            $stepDetails[$StepName] = [ordered]@{ status = 'failed'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $errMsg }
+            $stepDetails[$StepName] = [PSCustomObject]@{ status = 'failed'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $errMsg }
             [void]$failedChecks.Add([PSCustomObject]@{ check = $StepName; error = $errMsg })
             Write-Output "[CHECK-FAIL] $StepName : $errMsg"
             return $null
         }
         try {
             Write-Output "[CHECK-RUN]  $StepName ($ScriptFile)"
+            $global:LASTEXITCODE = 0
             $out = & $fullPath @ArgsMap 2>&1
+            $exitCode = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+            if ($exitCode -ne 0) {
+                $tail = (($out | Select-Object -Last 3) -join ' | ').Trim()
+                $errMsg = "Exited with code $exitCode" + $(if ($tail) { ": $tail" } else { '' })
+                $steps[$StepName] = 'failed'
+                $stepDetails[$StepName] = [PSCustomObject]@{ status = 'failed'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $errMsg }
+                [void]$failedChecks.Add([PSCustomObject]@{ check = $StepName; error = $errMsg })
+                Write-Output "[CHECK-FAIL] $StepName : $errMsg"
+                return ($out | Out-String)
+            }
             $steps[$StepName] = 'done'
-            $stepDetails[$StepName] = [ordered]@{ status = 'done'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $null }
+            $stepDetails[$StepName] = [PSCustomObject]@{ status = 'done'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $null }
             Write-Output "[CHECK-OK]   $StepName"
             return ($out | Out-String)
         } catch {
             $errMsg = $_.Exception.Message
             $steps[$StepName] = 'failed'
-            $stepDetails[$StepName] = [ordered]@{ status = 'failed'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $errMsg }
+            $stepDetails[$StepName] = [PSCustomObject]@{ status = 'failed'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $errMsg }
             [void]$failedChecks.Add([PSCustomObject]@{ check = $StepName; error = $errMsg })
             Write-Output "[CHECK-FAIL] $StepName : $errMsg"
             return $null
         }
     }
 
-    $hmJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_hm_${runId}.json"
+    function Invoke-JsonAuditCheck([string]$StepName, [string]$ScriptFile, [string]$TempPrefix, [hashtable]$ExtraArgs = @{}) {
+        $tmpJson = Join-Path ([IO.Path]::GetTempPath()) "${TempPrefix}_${runId}.json"
+        $argsMap = @{}
+        foreach ($k in $ExtraArgs.Keys) { $argsMap[$k] = $ExtraArgs[$k] }
+        $argsMap['JsonOut'] = $tmpJson
+        try {
+            $null = Invoke-ReadOnlyCheck -StepName $StepName -ScriptFile $ScriptFile -ArgsMap $argsMap
+            if (Test-Path -LiteralPath $tmpJson) {
+                $raw = [IO.File]::ReadAllText($tmpJson, [Text.Encoding]::UTF8)
+                if ($raw -and $raw.Trim().Length -gt 0) {
+                    return ($raw | ConvertFrom-Json)
+                }
+            }
+            return $null
+        } finally {
+            if (Test-Path -LiteralPath $tmpJson) {
+                Remove-Item -LiteralPath $tmpJson -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     $null = Invoke-ReadOnlyCheck -StepName 'audit_system' -ScriptFile 'audit-system.ps1'
     $null = Invoke-ReadOnlyCheck -StepName 'audit_extended' -ScriptFile 'audit-extended.ps1'
-    $null = Invoke-ReadOnlyCheck -StepName 'audit_health_metrics' -ScriptFile 'audit-health-metrics.ps1' -ArgsMap @{ CpuSampleSeconds = $CpuSampleSeconds; DaysBack = $DaysBack; JsonOut = $hmJsonPath }
-
-    $hmObj = $null
-    if (Test-Path -LiteralPath $hmJsonPath) {
-        $hmObj = [IO.File]::ReadAllText($hmJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-        Remove-Item -LiteralPath $hmJsonPath -Force -ErrorAction SilentlyContinue
-    }
-
-    $netDiagJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_netdiag_${runId}.json"
-    $null = Invoke-ReadOnlyCheck -StepName 'audit_network_diag' -ScriptFile 'audit-network-diag.ps1' -ArgsMap @{ JsonOut = $netDiagJsonPath }
-    $netDiagObj = $null
-    if (Test-Path -LiteralPath $netDiagJsonPath) {
-        $netDiagObj = [IO.File]::ReadAllText($netDiagJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-        Remove-Item -LiteralPath $netDiagJsonPath -Force -ErrorAction SilentlyContinue
-    }
-
-    $storageJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_storage_${runId}.json"
-    $null = Invoke-ReadOnlyCheck -StepName 'audit_storage' -ScriptFile 'audit-storage.ps1' -ArgsMap @{ DaysBack = $DaysBack; JsonOut = $storageJsonPath }
-    $storageObj = $null
-    if (Test-Path -LiteralPath $storageJsonPath) {
-        $storageObj = [IO.File]::ReadAllText($storageJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-        Remove-Item -LiteralPath $storageJsonPath -Force -ErrorAction SilentlyContinue
-    }
+    $hmObj      = Invoke-JsonAuditCheck -StepName 'audit_health_metrics' -ScriptFile 'audit-health-metrics.ps1' -TempPrefix 'winspect_hm' -ExtraArgs @{ CpuSampleSeconds = $CpuSampleSeconds; DaysBack = $DaysBack }
+    $netDiagObj = Invoke-JsonAuditCheck -StepName 'audit_network_diag'   -ScriptFile 'audit-network-diag.ps1'   -TempPrefix 'winspect_netdiag'
+    $storageObj = Invoke-JsonAuditCheck -StepName 'audit_storage'        -ScriptFile 'audit-storage.ps1'        -TempPrefix 'winspect_storage' -ExtraArgs @{ DaysBack = $DaysBack }
 
     if ($IncludeDiskSpace) { $null = Invoke-ReadOnlyCheck -StepName 'audit_disk_space' -ScriptFile 'audit-disk-space.ps1' }
     if ($IncludeDrivers)   { $null = Invoke-ReadOnlyCheck -StepName 'audit_drivers' -ScriptFile 'audit-drivers.ps1' }
     if ($IncludeDiskDiag)  { $null = Invoke-ReadOnlyCheck -StepName 'diagnose_disk' -ScriptFile 'diagnose-disk.ps1' }
 
-    $netExpObj = $null
-    if ($IncludeNetworkExposure) {
-        $netExpJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_netexp_${runId}.json"
-        $null = Invoke-ReadOnlyCheck -StepName 'audit_network_exposure' -ScriptFile 'audit-network-exposure.ps1' -ArgsMap @{ JsonOut = $netExpJsonPath }
-        if (Test-Path -LiteralPath $netExpJsonPath) {
-            $netExpObj = [IO.File]::ReadAllText($netExpJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-            Remove-Item -LiteralPath $netExpJsonPath -Force -ErrorAction SilentlyContinue
-        }
-    }
-
-    $secCfgObj = $null
-    if ($IncludeSecurityConfig) {
-        $secCfgJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_seccfg_${runId}.json"
-        $null = Invoke-ReadOnlyCheck -StepName 'audit_security_config' -ScriptFile 'audit-security-config.ps1' -ArgsMap @{ JsonOut = $secCfgJsonPath }
-        if (Test-Path -LiteralPath $secCfgJsonPath) {
-            $secCfgObj = [IO.File]::ReadAllText($secCfgJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-            Remove-Item -LiteralPath $secCfgJsonPath -Force -ErrorAction SilentlyContinue
-        }
-    }
-
-    $persistObj = $null
-    if ($IncludePersistence) {
-        $persistJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_persist_${runId}.json"
-        $null = Invoke-ReadOnlyCheck -StepName 'audit_persistence' -ScriptFile 'audit-persistence.ps1' -ArgsMap @{ JsonOut = $persistJsonPath }
-        if (Test-Path -LiteralPath $persistJsonPath) {
-            $persistObj = [IO.File]::ReadAllText($persistJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-            Remove-Item -LiteralPath $persistJsonPath -Force -ErrorAction SilentlyContinue
-        }
-    }
-
-    $appHygObj = $null
-    if ($IncludeAppHygiene) {
-        $appHygJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_apphyg_${runId}.json"
-        $null = Invoke-ReadOnlyCheck -StepName 'audit_app_hygiene' -ScriptFile 'audit-app-hygiene.ps1' -ArgsMap @{ JsonOut = $appHygJsonPath }
-        if (Test-Path -LiteralPath $appHygJsonPath) {
-            $appHygObj = [IO.File]::ReadAllText($appHygJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-            Remove-Item -LiteralPath $appHygJsonPath -Force -ErrorAction SilentlyContinue
-        }
-    }
+    $netExpObj  = if ($IncludeNetworkExposure) { Invoke-JsonAuditCheck -StepName 'audit_network_exposure' -ScriptFile 'audit-network-exposure.ps1' -TempPrefix 'winspect_netexp' } else { $null }
+    $secCfgObj  = if ($IncludeSecurityConfig)  { Invoke-JsonAuditCheck -StepName 'audit_security_config'  -ScriptFile 'audit-security-config.ps1'  -TempPrefix 'winspect_seccfg' } else { $null }
+    $persistObj = if ($IncludePersistence)     { Invoke-JsonAuditCheck -StepName 'audit_persistence'      -ScriptFile 'audit-persistence.ps1'      -TempPrefix 'winspect_persist' } else { $null }
+    $appHygObj  = if ($IncludeAppHygiene)      { Invoke-JsonAuditCheck -StepName 'audit_app_hygiene'      -ScriptFile 'audit-app-hygiene.ps1'      -TempPrefix 'winspect_apphyg' } else { $null }
 
     # Structured findings + transparent score deductions + audit coverage
     $findings = New-Object System.Collections.Generic.List[object]
@@ -252,14 +232,16 @@ try {
     }
 
     # Security / Defender posture
-    $def = Get-MpComputerStatus -ErrorAction SilentlyContinue
-    if ($def) {
-        if (-not $def.RealTimeProtectionEnabled) {
+    try {
+        $def = Get-MpComputerStatus -ErrorAction Stop
+        if ($def -and -not $def.RealTimeProtectionEnabled) {
             $score -= 15
             Add-Deduction 'Security' 15 'high' 'Windows Defender Real-Time Protection is OFF' 'current'
             Add-Finding 'Security' 'high' 'Windows Defender Real-Time Protection is OFF' 'RealTimeProtectionEnabled=False' 'Verify whether a trusted third-party antivirus is active; otherwise enable Real-Time Protection.' 'current'
             [void]$warnings.Add('Windows Defender Real-Time Protection is disabled.')
         }
+    } catch {
+        [void]$unavailableMetrics.Add('Windows Defender Status (query failed or requires elevation)')
     }
 
     # Common PUP / unwanted services (reported, never changed)
@@ -268,6 +250,7 @@ try {
         $svc = Get-Service -Name $sn -ErrorAction SilentlyContinue
         if ($svc -and $svc.StartType -ne 'Disabled') {
             $score -= 3
+            Add-Deduction 'Services' 3 'medium' "Flagged service enabled: $($svc.Name)" 'current'
             Add-Finding 'Services' 'medium' "Flagged service enabled: $($svc.Name)" "Status=$($svc.Status), StartType=$($svc.StartType), DisplayName=$($svc.DisplayName)" 'Review whether this service is needed before disabling.'
         }
     }
@@ -282,10 +265,12 @@ try {
     }
     if ($runCount -ge 10) {
         $score -= 8
+        Add-Deduction 'Startup' 8 'medium' "High startup Run-key count ($runCount entries)" 'current'
         Add-Finding 'Startup' 'medium' 'High startup Run-key count' "$runCount auto-start entries across HKCU/HKLM/WOW6432Node Run keys" 'Review startup apps and consider disabling unused auto-launches.'
         [void]$bottlenecks.Add("$runCount auto-start Run-key entries may slow login.")
     } elseif ($runCount -ge 6) {
         $score -= 4
+        Add-Deduction 'Startup' 4 'low' "Moderate startup Run-key count ($runCount entries)" 'current'
         Add-Finding 'Startup' 'low' 'Moderate startup Run-key count' "$runCount auto-start entries across Run keys" 'Verify all auto-start entries are still needed.'
     }
 
@@ -310,7 +295,16 @@ try {
     }
 
     # NTFS / storage events (last 7 days)
-    $ntfsErr = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Ntfs','Microsoft-Windows-Ntfs'; Id = 55; StartTime = (Get-Date).AddDays(-7) } -ErrorAction SilentlyContinue)
+    $ntfsErr = @()
+    $ntfsCheckFailed = $false
+    try {
+        $ntfsErr = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Ntfs','Microsoft-Windows-Ntfs'; Id = 55; StartTime = (Get-Date).AddDays(-7) } -ErrorAction Stop)
+    } catch {
+        if ($_.Exception.Message -notmatch 'No events were found|Nie znaleziono') {
+            $ntfsCheckFailed = $true
+            [void]$unavailableMetrics.Add('NTFS Event ID 55 log query (access denied or Event Log unavailable)')
+        }
+    }
     if ($ntfsErr.Count -gt 0) {
         $score -= 10
         Add-Deduction 'Storage' 10 'high' "NTFS Event ID 55 logged ($($ntfsErr.Count)x in last 7 days)" 'historical'
@@ -356,10 +350,16 @@ try {
     Add-Coverage 'Memory & CPU Metrics' $(if ($steps['audit_health_metrics'] -ne 'done') { 'Failed' } elseif ($hmObj -and $hmObj.idle_cpu.workload_warning) { 'Warning' } else { 'Passed' }) $(if ($hmObj -and $hmObj.idle_cpu.workload_warning) { $hmObj.idle_cpu.workload_warning } else { "Sampled $($CpuSampleSeconds)s window" })
     Add-Coverage 'Boot Time History' $(if (-not $hmObj -or -not $hmObj.boot -or $hmObj.boot.events_found -eq 0) { 'Unsupported' } else { 'Passed' }) $(if ($hmObj -and $hmObj.boot -and $hmObj.boot.events_found -gt 0) { "$($hmObj.boot.events_found) Diagnostics-Performance event(s)" } else { 'Requires elevation or enabled Diagnostics-Performance log' })
     Add-Coverage 'Battery Wear / Cycles' $(if (-not $hmObj -or -not $hmObj.battery.present) { 'Skipped' } elseif ($null -eq $hmObj.battery.design_capacity_mwh -or $null -eq $hmObj.battery.cycle_count) { 'Unsupported' } else { 'Passed' }) $(if ($hmObj -and $hmObj.battery.present) { 'Partial WMI exposure on this hardware' } else { 'No battery present' })
-    Add-Coverage 'NTFS / PnP Device Errors' $(if ($ntfsErr.Count -gt 0 -or $pnpErr.Count -gt 0) { 'Warning' } else { 'Passed' }) "NTFS 55=$($ntfsErr.Count), Errored PnP=$($pnpErr.Count)"
+    Add-Coverage 'NTFS / PnP Device Errors' $(if ($ntfsCheckFailed) { 'Unsupported' } elseif ($ntfsErr.Count -gt 0 -or $pnpErr.Count -gt 0) { 'Warning' } else { 'Passed' }) $(if ($ntfsCheckFailed) { "NTFS log unavailable, Errored PnP=$($pnpErr.Count)" } else { "NTFS 55=$($ntfsErr.Count), Errored PnP=$($pnpErr.Count)" })
+    Add-Coverage 'Network Diagnostics' $(if ($steps['audit_network_diag'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Default gateway, external ping, DNS latency, Wi-Fi, proxy'
+    Add-Coverage 'Storage Diagnostics' $(if ($steps['audit_storage'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Default SMART/SSD life, latency, throughput, NTFS events'
     Add-Coverage 'Disk-Space Analysis' $(if ($steps['audit_disk_space'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_disk_space'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional targeted directory scan'
     Add-Coverage 'Driver Age Audit' $(if ($steps['audit_drivers'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_drivers'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional driver health/age inspection'
     Add-Coverage 'Live Disk Diagnostic' $(if ($steps['diagnose_disk'] -eq 'skipped') { 'Skipped' } elseif ($steps['diagnose_disk'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional 100% disk/CPU I/O probe'
+    Add-Coverage 'Network Exposure (Security)' $(if ($steps['audit_network_exposure'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_network_exposure'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional listening TCP/UDP & inbound FW rules'
+    Add-Coverage 'Security Config (Security)' $(if ($steps['audit_security_config'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_security_config'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional Defender, FW, UAC, Secure Boot, BitLocker, SMBv1, RDP'
+    Add-Coverage 'Persistence (Security)' $(if ($steps['audit_persistence'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_persistence'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional Run/Startup/Tasks/Services/WMI/Winlogon & signatures'
+    Add-Coverage 'App Hygiene (Security)' $(if ($steps['audit_app_hygiene'] -eq 'skipped') { 'Skipped' } elseif ($steps['audit_app_hygiene'] -eq 'done') { 'Passed' } else { 'Failed' }) 'Optional software, PUPs, remote access, offline risk & extensions'
 
     if ($failedChecks.Count -gt 0) {
         foreach ($fc in $failedChecks) {

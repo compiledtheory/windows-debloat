@@ -530,7 +530,7 @@ if ($Tier2OEM) {
         }
     }
 
-    Invoke-RegistryUninstalls '^(Lenovo Vantage Service|Lenovo Solution Center|Lenovo PhoneCompanion|Lenovo Mobile Phone Wireless Import|Lenovo FusionEngine|Metric Collection SDK|CCSDK|UESDK|SHAREit|Dependency Package Update|User Manuals|Instrukcje użytkownika)'
+    Invoke-RegistryUninstalls '^(Lenovo Vantage Service|Lenovo Solution Center|Lenovo PhoneCompanion|Lenovo Mobile Phone Wireless Import|Lenovo FusionEngine|Metric Collection SDK|CCSDK|UESDK|SHAREit|Dependency Package Update|User Manuals|Instrukcje u\u017Cytkownika)'
 
     [void](Remove-UwpList @('E046963F.LenovoCompanion','E0469640.DeviceCollaboration','Weather.TheWeatherChannelforLenovo',
       'CyberLinkCorp.id.PowerDVDforLenovoIdea','AD2F1837.HPPrinterControl','Evernote.Evernote','DailymotionSA.Dailymotion',
@@ -551,7 +551,7 @@ if ($Tier3UWPAndTelemetry) {
     }
 
     # Taskbar Feeds, Game Bar, Edge Boost, Start Bing Search, ContentDeliveryManager (silent app installs only)
-    # NOTE: Do NOT set BackgroundAccessApplications\GlobalUserDisabled = 1 — it breaks Windows 10 Spotlight lock screen backgrounds.
+    # NOTE: Do NOT set BackgroundAccessApplications\GlobalUserDisabled = 1 - it breaks Windows 10 Spotlight lock screen backgrounds.
     Set-RegDWord 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Feeds' 'ShellFeedsTaskbarViewMode' 2
     Set-RegDWord 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' 'EnableFeeds' 0
     Set-RegDWord 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0

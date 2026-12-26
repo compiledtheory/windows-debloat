@@ -6,7 +6,7 @@
     Checks Defender RTP/signatures, Firewall profiles (Domain/Private/Public),
     UAC configuration, Secure Boot, BitLocker encryption, recent Windows updates,
     SMBv1 availability, RDP/NLA, Remote Assistance, and PowerShell execution policy
-    (informational only — not treated as a security boundary).
+    (informational only - not treated as a security boundary).
 .EXAMPLE
     .\audit-security-config.ps1
 .EXAMPLE
@@ -79,25 +79,29 @@ $uacPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 $uac = $null
 try {
     $up = Get-ItemProperty -LiteralPath $uacPath -ErrorAction Stop
-    $enableLua = [int]$up.EnableLUA
-    $consentAdmin = [int]$up.ConsentPromptBehaviorAdmin
-    $secureDesktop = [int]$up.PromptOnSecureDesktop
-    $uac = @{
-        enable_lua             = $enableLua
-        consent_behavior_admin = $consentAdmin
-        prompt_secure_desktop  = $secureDesktop
+    if ($null -eq $up.EnableLUA -or $null -eq $up.ConsentPromptBehaviorAdmin) {
+        Add-SecCheck 'UAC Configuration' 'Unavailable' 'N/A' 'EnableLUA or ConsentPromptBehaviorAdmin property missing'
+    } else {
+        $enableLua = [int]$up.EnableLUA
+        $consentAdmin = [int]$up.ConsentPromptBehaviorAdmin
+        $secureDesktop = if ($null -ne $up.PromptOnSecureDesktop) { [int]$up.PromptOnSecureDesktop } else { -1 }
+        $uac = [PSCustomObject]@{
+            enable_lua             = $enableLua
+            consent_behavior_admin = $consentAdmin
+            prompt_secure_desktop  = $secureDesktop
+        }
+        $uacStatus = if ($enableLua -eq 1 -and $consentAdmin -ne 0) { 'OK' } else { 'Warn' }
+        $uacDesc = switch ($consentAdmin) {
+            0 { 'Elevate without prompting' }
+            1 { 'Prompt for credentials (secure desktop)' }
+            2 { 'Prompt for consent (secure desktop)' }
+            3 { 'Prompt for credentials' }
+            4 { 'Prompt for consent' }
+            5 { 'Prompt for consent (non-Windows binaries)' }
+            default { "Level $consentAdmin" }
+        }
+        Add-SecCheck 'UAC Configuration' $uacStatus ($(if ($enableLua -eq 1) { "Enabled ($uacDesc)" } else { 'Disabled (EnableLUA=0)' })) "PromptOnSecureDesktop=$secureDesktop"
     }
-    $uacStatus = if ($enableLua -eq 1 -and $consentAdmin -ne 0) { 'OK' } else { 'Warn' }
-    $uacDesc = switch ($consentAdmin) {
-        0 { 'Elevate without prompting' }
-        1 { 'Prompt for credentials (secure desktop)' }
-        2 { 'Prompt for consent (secure desktop)' }
-        3 { 'Prompt for credentials' }
-        4 { 'Prompt for consent' }
-        5 { 'Prompt for consent (non-Windows binaries)' }
-        default { "Level $consentAdmin" }
-    }
-    Add-SecCheck 'UAC Configuration' $uacStatus ($(if ($enableLua -eq 1) { "Enabled ($uacDesc)" } else { 'Disabled (EnableLUA=0)' })) "PromptOnSecureDesktop=$secureDesktop"
 } catch {
     Add-SecCheck 'UAC Configuration' 'Unavailable' 'N/A' $_.Exception.Message.Trim()
 }
@@ -149,7 +153,8 @@ try {
         total_found = $hfs.Count
     }
     $updStatus = if ($null -ne $daysSince -and $daysSince -le 60) { 'OK' } else { 'Warn' }
-    Add-SecCheck 'Windows Security Updates' $updStatus "Latest: $latestId ($latestDate)" "$daysSince d ago | $recent90 update(s) in last 90d"
+    $detailUpd = if ($null -ne $daysSince) { "$daysSince d ago | $recent90 update(s) in last 90d" } else { 'No InstalledOn timestamps available' }
+    Add-SecCheck 'Windows Security Updates' $updStatus "Latest: $latestId ($latestDate)" $detailUpd
 } catch {
     Add-SecCheck 'Windows Security Updates' 'Unavailable' 'N/A' $_.Exception.Message.Trim()
 }
@@ -201,7 +206,7 @@ try {
         @{ scope = [string]$_.Scope; policy = [string]$_.ExecutionPolicy }
     })
     $effPol = [string](Get-ExecutionPolicy -ErrorAction SilentlyContinue)
-    Add-SecCheck 'PowerShell Execution Policy' 'Info' $effPol 'Informational only — not a security boundary'
+    Add-SecCheck 'PowerShell Execution Policy' 'Info' $effPol 'Informational only - not a security boundary'
 } catch {
     Add-SecCheck 'PowerShell Execution Policy' 'Unavailable' 'N/A' $_.Exception.Message.Trim()
 }

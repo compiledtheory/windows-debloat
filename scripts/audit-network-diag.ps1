@@ -172,7 +172,7 @@ try {
     $wlanOut = netsh wlan show interfaces 2>$null
     if ($wlanOut) {
         $text = $wlanOut -join "`n"
-        # Match numeric % regardless of OS language (Signal/Sygnał)
+        # Match numeric % regardless of OS language (Signal/Sygnal)
         $sigMatch = [regex]::Match($text, ':\s*(\d{1,3})\s*%')
         if ($sigMatch.Success) {
             $sigPct = [int]$sigMatch.Groups[1].Value

@@ -94,81 +94,59 @@ $netProfiles = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEac
     }
 })
 
-# --- 1. Listening TCP Ports ---
-$tcpListeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Sort-Object LocalPort, LocalAddress |
-    ForEach-Object {
-        $procId = [int]$_.OwningProcess
-        $pInfo = if ($procMap.ContainsKey($procId)) { $procMap[$procId] } else { @{ name = 'Unknown'; path = $null } }
-        $svcs = if ($svcMap.ContainsKey($procId)) { ($svcMap[$procId] | Sort-Object -Unique) -join ', ' } else { '' }
-        $port = [int]$_.LocalPort
-        $scope = Get-BindingScope ([string]$_.LocalAddress)
-        $hint = if ($knownPorts.ContainsKey($port)) { $knownPorts[$port] } else { '' }
-
-        $flags = New-Object System.Collections.Generic.List[string]
-        if ($scope -ne 'Localhost' -and $mgmtPorts -contains $port) {
-            [void]$flags.Add('ExposedMgmtPort')
-        }
+function ConvertTo-EndpointRecord([string]$Protocol, [string]$Address, [int]$Port, [int]$OwningProcess) {
+    $pInfo = if ($procMap.ContainsKey($OwningProcess)) { $procMap[$OwningProcess] } else { @{ name = 'Unknown'; path = $null } }
+    $svcs = if ($svcMap.ContainsKey($OwningProcess)) { ($svcMap[$OwningProcess] | Sort-Object -Unique) -join ', ' } else { '' }
+    $scope = Get-BindingScope $Address
+    $hint = if ($knownPorts.ContainsKey($Port)) { $knownPorts[$Port] } else { '' }
+    $flags = New-Object System.Collections.Generic.List[string]
+    if ($scope -ne 'Localhost' -and $mgmtPorts -contains $Port) { [void]$flags.Add('ExposedMgmtPort') }
+    if ($Protocol -eq 'TCP') {
         if ($scope -ne 'Localhost' -and $pInfo.path -and $pInfo.path -match '\\Temp\\|\\Downloads\\|\\AppData\\Local\\Temp\\') {
             [void]$flags.Add('SuspiciousPath')
         }
-        if ($scope -ne 'Localhost' -and $pInfo.name -eq 'Unknown' -and $procId -ne 4) {
+        if ($scope -ne 'Localhost' -and $pInfo.name -eq 'Unknown' -and $OwningProcess -ne 4) {
             [void]$flags.Add('UnknownOwner')
         }
+    }
+    return [PSCustomObject]@{
+        protocol     = $Protocol
+        address      = $Address
+        port         = $Port
+        scope        = $scope
+        service_hint = $hint
+        pid          = $OwningProcess
+        process      = [string]$pInfo.name
+        service      = $svcs
+        path         = if ($pInfo.path) { [string]$pInfo.path } else { '' }
+        flags        = $flags.ToArray()
+    }
+}
 
-        [ordered]@{
-            protocol = 'TCP'
-            address  = [string]$_.LocalAddress
-            port     = $port
-            scope    = $scope
-            service_hint = $hint
-            pid      = $procId
-            process  = [string]$pInfo.name
-            service  = $svcs
-            path     = if ($pInfo.path) { [string]$pInfo.path } else { '' }
-            flags    = @($flags)
-        }
-    })
+# --- 1. Listening TCP Ports ---
+$tcpListeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+    Sort-Object LocalPort, LocalAddress |
+    ForEach-Object { ConvertTo-EndpointRecord 'TCP' ([string]$_.LocalAddress) ([int]$_.LocalPort) ([int]$_.OwningProcess) })
 
 # --- 2. Listening UDP Endpoints ---
 $udpEndpoints = @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue |
     Sort-Object LocalPort, LocalAddress |
-    ForEach-Object {
-        $procId = [int]$_.OwningProcess
-        $pInfo = if ($procMap.ContainsKey($procId)) { $procMap[$procId] } else { @{ name = 'Unknown'; path = $null } }
-        $svcs = if ($svcMap.ContainsKey($procId)) { ($svcMap[$procId] | Sort-Object -Unique) -join ', ' } else { '' }
-        $port = [int]$_.LocalPort
-        $scope = Get-BindingScope ([string]$_.LocalAddress)
-        $hint = if ($knownPorts.ContainsKey($port)) { $knownPorts[$port] } else { '' }
-
-        $flags = New-Object System.Collections.Generic.List[string]
-        if ($scope -ne 'Localhost' -and $mgmtPorts -contains $port) {
-            [void]$flags.Add('ExposedMgmtPort')
-        }
-
-        [ordered]@{
-            protocol = 'UDP'
-            address  = [string]$_.LocalAddress
-            port     = $port
-            scope    = $scope
-            service_hint = $hint
-            pid      = $procId
-            process  = [string]$pInfo.name
-            service  = $svcs
-            path     = if ($pInfo.path) { [string]$pInfo.path } else { '' }
-            flags    = @($flags)
-        }
-    })
+    ForEach-Object { ConvertTo-EndpointRecord 'UDP' ([string]$_.LocalAddress) ([int]$_.LocalPort) ([int]$_.OwningProcess) })
 
 # --- 3. Enabled Inbound Allow Firewall Rules ---
 $fwError = $null
 $fwRules = @()
+$fwTruncated = $false
+$fwTotal = $null
 try {
-    $fwRaw = @(Get-NetFirewallRule -Direction Inbound -Enabled True -Action Allow -ErrorAction Stop | Select-Object -First 250)
+    $fwAll = @(Get-NetFirewallRule -Direction Inbound -Enabled True -Action Allow -ErrorAction Stop)
+    $fwTotal = $fwAll.Count
+    $fwTruncated = ($fwTotal -gt 250)
+    $fwRaw = @($fwAll | Select-Object -First 250)
     $fwRules = @($fwRaw | ForEach-Object {
         $pf = $_ | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue
         $af = $_ | Get-NetFirewallAddressFilter -ErrorAction SilentlyContinue
-        [ordered]@{
+        [PSCustomObject]@{
             name           = [string]$_.DisplayName
             profile        = [string]$_.Profile
             protocol       = if ($pf) { [string]$pf.Protocol } else { 'Any' }
@@ -183,13 +161,15 @@ try {
 $flagged = @(@($tcpListeners) + @($udpEndpoints) | Where-Object { @($_.flags).Count -gt 0 })
 $nonLocalTcp = @($tcpListeners | Where-Object { $_.scope -ne 'Localhost' })
 
-$result = [ordered]@{
+$result = [PSCustomObject]@{
     timestamp        = (Get-Date).ToString('o')
     hostname         = $env:COMPUTERNAME
     note             = 'A listening port is not automatically externally accessible. Firewall rules, network profiles, routing, and NAT affect actual exposure.'
     fw_error         = $fwError
+    fw_truncated     = $fwTruncated
+    fw_total         = $fwTotal
     network_profiles = $netProfiles
-    summary          = [ordered]@{
+    summary          = [PSCustomObject]@{
         tcp_listen_count    = $tcpListeners.Count
         udp_endpoint_count  = $udpEndpoints.Count
         non_localhost_tcp   = $nonLocalTcp.Count
@@ -204,10 +184,11 @@ $result = [ordered]@{
 
 Write-Output '=== NETWORK EXPOSURE AUDIT (READ-ONLY) ==='
 Write-Output ("Note: " + $result.note)
+$fwDisplay = if ($fwError) { 'Unavailable' } elseif ($fwTruncated) { "$($fwRules.Count)/$fwTotal (truncated)" } else { "$($fwRules.Count)" }
 Write-Output ("TCP Listeners: {0} ({1} non-localhost) | UDP Endpoints: {2} | Flagged: {3} | Inbound Allow Rules: {4}" -f `
     $result.summary.tcp_listen_count, $result.summary.non_localhost_tcp,
     $result.summary.udp_endpoint_count, $result.summary.flagged_count,
-    $result.summary.inbound_allow_rules)
+    $fwDisplay)
 
 Write-Output "`n=== FLAGGED LISTENERS (MANAGEMENT / UNEXPECTED) ==="
 if ($flagged.Count -gt 0) {
