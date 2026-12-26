@@ -19,6 +19,7 @@ param(
     [switch]$IncludeDiskSpace,
     [switch]$IncludeDrivers,
     [switch]$IncludeDiskDiag,
+    [switch]$IncludeNetworkExposure,
     [ValidateRange(5, 300)]
     [int]$CpuSampleSeconds = 60,
     [ValidateRange(1, 90)]
@@ -81,8 +82,9 @@ try {
         audit_extended       = 'pending'
         audit_health_metrics = 'pending'
         audit_disk_space     = if ($IncludeDiskSpace) { 'pending' } else { 'skipped' }
-        audit_drivers        = if ($IncludeDrivers)   { 'pending' } else { 'skipped' }
-        diagnose_disk        = if ($IncludeDiskDiag)  { 'pending' } else { 'skipped' }
+        audit_drivers          = if ($IncludeDrivers)         { 'pending' } else { 'skipped' }
+        diagnose_disk          = if ($IncludeDiskDiag)        { 'pending' } else { 'skipped' }
+        audit_network_exposure = if ($IncludeNetworkExposure) { 'pending' } else { 'skipped' }
     }
     $stepDetails = [ordered]@{}
     $failedChecks = New-Object System.Collections.Generic.List[object]
@@ -129,6 +131,16 @@ try {
     if ($IncludeDiskSpace) { $null = Invoke-ReadOnlyCheck -StepName 'audit_disk_space' -ScriptFile 'audit-disk-space.ps1' }
     if ($IncludeDrivers)   { $null = Invoke-ReadOnlyCheck -StepName 'audit_drivers' -ScriptFile 'audit-drivers.ps1' }
     if ($IncludeDiskDiag)  { $null = Invoke-ReadOnlyCheck -StepName 'diagnose_disk' -ScriptFile 'diagnose-disk.ps1' }
+
+    $netExpObj = $null
+    if ($IncludeNetworkExposure) {
+        $netExpJsonPath = Join-Path ([IO.Path]::GetTempPath()) "winspect_netexp_${runId}.json"
+        $null = Invoke-ReadOnlyCheck -StepName 'audit_network_exposure' -ScriptFile 'audit-network-exposure.ps1' -ArgsMap @{ JsonOut = $netExpJsonPath }
+        if (Test-Path -LiteralPath $netExpJsonPath) {
+            $netExpObj = [IO.File]::ReadAllText($netExpJsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            Remove-Item -LiteralPath $netExpJsonPath -Force -ErrorAction SilentlyContinue
+        }
+    }
 
     # Structured findings + transparent score deductions + audit coverage
     $findings = New-Object System.Collections.Generic.List[object]
@@ -366,6 +378,7 @@ try {
         failed_checks     = $failedChecks
         steps             = $steps
         health_metrics    = $hmObj
+        network_exposure  = $netExpObj
         manifest_path     = $manifestPath
         no_remediation    = $true
     }
@@ -373,10 +386,10 @@ try {
 
     $historyScript = Join-Path $PSScriptRoot 'manage-history.ps1'
     $historyPath = Join-Path $RunsDir "history_${safeTarget}.json"
+    $uuidVal = if ($cs) { $cs.UUID } else { $null }
     if (Test-Path -LiteralPath $historyScript) {
         try {
-            $uuidVal = if ($cs) { $cs.UUID } else { $null }
-            $histOut = & $historyScript -Action add -Kind 'audit-only' -AuditPayloadPath $payloadPath -RunsDir $RunsDir -HistoryPath $historyPath -MachineUuid $uuidVal
+            $histOut = & $historyScript -Action add -Kind 'audit-only' -AuditPayloadPath $payloadPath -RunsDir $RunsDir -HistoryPath $historyPath -MachineUuid $uuidVal -CaptureSystemState
             Write-Output $histOut
         } catch {
             Write-Output "[WARN] Failed to record history snapshot: $($_.Exception.Message)"
@@ -384,10 +397,18 @@ try {
     }
 
     $genArgs = @{ AuditOnly = $true; AuditPayloadPath = $payloadPath }
+    if ($uuidVal) { $genArgs['MachineUuid'] = $uuidVal }
     if (Test-Path -LiteralPath $historyPath) { $genArgs['HistoryPath'] = $historyPath }
     if ($OutPath) { $genArgs['OutPath'] = $OutPath }
     $genOut = & (Join-Path $PSScriptRoot 'generate-report.ps1') @genArgs
     Write-Output $genOut
+    $reportLine = @($genOut | Where-Object { $_ -match '^REPORT_GENERATED:' }) | Select-Object -First 1
+    if ($reportLine -and (Test-Path -LiteralPath $historyScript)) {
+        $generatedReportPath = ($reportLine -replace '^REPORT_GENERATED:\s*', '').Trim()
+        try {
+            $null = & $historyScript -Action add -Kind 'audit-only' -AuditPayloadPath $payloadPath -RunsDir $RunsDir -HistoryPath $historyPath -MachineUuid $uuidVal -CaptureSystemState -ReportPath $generatedReportPath
+        } catch { }
+    }
     Write-Output "AUDIT_PAYLOAD: $payloadPath"
 
     Write-Output ("=== AUDIT_ONLY_DONE | Score={0}/100 | Findings={1} | FailedChecks={2} | No changes made ===" -f $score, $findings.Count, $failedChecks.Count)

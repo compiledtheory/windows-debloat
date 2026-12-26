@@ -18,7 +18,11 @@ param(
 
     [string]$AuditPayloadPath,
 
+    [string]$NetworkExposurePath,
+
     [string]$HistoryPath,
+
+    [string]$MachineUuid,
 
     [switch]$AuditOnly,
 
@@ -66,6 +70,17 @@ if ($HealthMetricsPath) {
     $hm = $ap.health_metrics
 }
 
+$ne = $null
+if ($NetworkExposurePath) {
+    $NetworkExposurePath = Resolve-FsPath $NetworkExposurePath
+    if (-not (Test-Path -LiteralPath $NetworkExposurePath)) {
+        throw "Network exposure JSON not found: $NetworkExposurePath"
+    }
+    $ne = [IO.File]::ReadAllText($NetworkExposurePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+} elseif ($ap -and $ap.PSObject.Properties['network_exposure'] -and $ap.network_exposure) {
+    $ne = $ap.network_exposure
+}
+
 $isCombined  = ($null -ne $m) -and ($null -ne $ap) -and (-not $AuditOnly.IsPresent)
 $isAuditOnly = $AuditOnly.IsPresent -or ($null -eq $m)
 
@@ -87,7 +102,13 @@ if ($effHistPath -and (Test-Path -LiteralPath $effHistPath)) {
     try {
         $hRaw = [IO.File]::ReadAllText($effHistPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
         $hAll = if ($hRaw -is [array]) { @($hRaw) } elseif ($hRaw.PSObject.Properties['snapshots']) { @($hRaw.snapshots) } else { @($hRaw) }
-        $targetUuid = if ($m -and $m.machine_id -and $m.machine_id.bios_uuid) { [string]$m.machine_id.bios_uuid } else { $null }
+        $targetUuid = if ($MachineUuid) {
+            $MachineUuid
+        } elseif ($m -and $m.machine_id -and $m.machine_id.bios_uuid) {
+            [string]$m.machine_id.bios_uuid
+        } elseif ($ap -and $ap.PSObject.Properties['machine_id'] -and $ap.machine_id.bios_uuid) {
+            [string]$ap.machine_id.bios_uuid
+        } else { $null }
         if ($targetUuid) {
             $hAll = @($hAll | Where-Object { (-not $_.machine_id.bios_uuid) -or ([string]$_.machine_id.bios_uuid -eq $targetUuid) })
         }
@@ -616,53 +637,246 @@ function Format-CmpVal($val, [string]$Unit) {
     return "$val $Unit".Trim()
 }
 
+function Get-SnapStateArr($Snap, [string]$Field) {
+    if ($null -eq $Snap) { return @() }
+    $stProp = $Snap.PSObject.Properties['state']
+    if (-not $stProp -or $null -eq $stProp.Value) { return @() }
+    $fp = $stProp.Value.PSObject.Properties[$Field]
+    if (-not $fp -or $null -eq $fp.Value) { return @() }
+    return @($fp.Value | Where-Object { $null -ne $_ -and [string]$_ -ne '' })
+}
+
+function Format-DiffTableHtml($FromSnap, $ToSnap, [string]$Heading, [string]$SubLabel, $MetricDefs) {
+    $pm = $FromSnap.metrics
+    $cm = $ToSnap.metrics
+    $rows = New-Object Text.StringBuilder
+    foreach ($md in $MetricDefs) {
+        $pv = if ($pm.PSObject.Properties[$md.Key]) { $pm.PSObject.Properties[$md.Key].Value } else { $null }
+        $cv = if ($cm.PSObject.Properties[$md.Key]) { $cm.PSObject.Properties[$md.Key].Value } else { $null }
+        if ($null -eq $pv -and $null -eq $cv) { continue }
+        $dHtml = Format-CmpDelta $pv $cv $md.Unit $md.Better
+        [void]$rows.AppendLine("<tr><td><strong>$(Esc $md.Label)</strong></td><td class=`"num muted`">$(Format-CmpVal $pv $md.Unit)</td><td class=`"num`">$(Format-CmpVal $cv $md.Unit)</td><td class=`"num`">$dHtml</td></tr>")
+    }
+    if ($rows.Length -eq 0) { return '' }
+    return @"
+      <h2>$(Esc $Heading) <span>$SubLabel</span></h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Metric</th><th class="num">Before / Prev</th><th class="num">Latest</th><th class="num">Delta</th></tr></thead>
+          <tbody>
+$($rows.ToString())
+          </tbody>
+        </table>
+      </div>
+"@
+}
+
+$networkExposureSection = ''
+if ($ne) {
+    $neFlagRows = if (@($ne.flagged_listeners).Count -gt 0) {
+        (@($ne.flagged_listeners) | ForEach-Object {
+            $scCls = if ($_.scope -eq 'All-Interfaces') { 'fail' } elseif ($_.scope -eq 'LAN-Bound') { 'warn' } else { 'muted' }
+            "<tr><td>$(Esc $_.protocol)</td><td class=`"num`"><strong>$(Esc $_.port)</strong></td><td>$(Esc $_.service_hint)</td><td><span class=`"$scCls`" style=`"font-weight:600;`">$(Esc $_.scope)</span></td><td class=`"muted`">$(Esc $_.address)</td><td>$(Esc $_.process) ($(Esc $_.pid))</td><td class=`"muted`">$(Esc $_.service)</td><td class=`"warn`">$(Esc ($_.flags -join ', '))</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="8" class="muted">No flagged management or unexpected listeners.</td></tr>' }
+
+    $neTcpRows = if (@($ne.tcp_listeners).Count -gt 0) {
+        (@($ne.tcp_listeners) | ForEach-Object {
+            $scCls = if ($_.scope -eq 'All-Interfaces') { 'warn' } elseif ($_.scope -eq 'LAN-Bound') { 'warn' } else { 'ok' }
+            "<tr><td class=`"num`"><strong>$(Esc $_.port)</strong></td><td>$(Esc $_.service_hint)</td><td><span class=`"$scCls`">$(Esc $_.scope)</span></td><td class=`"muted`">$(Esc $_.address)</td><td>$(Esc $_.process) ($(Esc $_.pid))</td><td class=`"muted`">$(Esc $_.service)</td><td class=`"muted`" style=`"font-size:0.74rem;word-break:break-all;`">$(Esc $_.path)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="7" class="muted">None observed.</td></tr>' }
+
+    $neUdpRows = if (@($ne.udp_endpoints).Count -gt 0) {
+        (@($ne.udp_endpoints) | ForEach-Object {
+            $scCls = if ($_.scope -eq 'Localhost') { 'ok' } else { 'muted' }
+            "<tr><td class=`"num`"><strong>$(Esc $_.port)</strong></td><td>$(Esc $_.service_hint)</td><td><span class=`"$scCls`">$(Esc $_.scope)</span></td><td class=`"muted`">$(Esc $_.address)</td><td>$(Esc $_.process) ($(Esc $_.pid))</td><td class=`"muted`">$(Esc $_.service)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="6" class="muted">None observed.</td></tr>' }
+
+    $neFwRows = if ($ne.PSObject.Properties['fw_error'] -and $ne.fw_error) {
+        "<tr><td colspan=`"5`" class=`"warn`">$(Esc $ne.fw_error) &mdash; run elevated to inspect inbound Allow rules.</td></tr>"
+    } elseif (@($ne.inbound_fw_rules).Count -gt 0) {
+        (@($ne.inbound_fw_rules) | Select-Object -First 100 | ForEach-Object {
+            "<tr><td><strong>$(Esc $_.name)</strong></td><td class=`"muted`">$(Esc $_.profile)</td><td>$(Esc $_.protocol)</td><td class=`"num`">$(Esc $_.local_port)</td><td class=`"muted`">$(Esc $_.remote_address)</td></tr>"
+        }) -join "`n"
+    } else { '<tr><td colspan="5" class="muted">None observed.</td></tr>' }
+
+    $neFwCountTxt = if ($ne.PSObject.Properties['fw_error'] -and $ne.fw_error) { 'N/A' } else { Esc $ne.summary.inbound_allow_rules }
+    $neFwSubTxt   = if ($ne.PSObject.Properties['fw_error'] -and $ne.fw_error) { 'admin required' } else { 'enabled FW rules' }
+    $neNote = if ($ne.note) { Esc $ne.note } else { 'A listening port is not automatically externally accessible. Firewall rules, network profiles, routing, and NAT affect actual exposure.' }
+    $networkExposureSection = @"
+      <div class="notice"><strong>Exposure Note:</strong> $neNote</div>
+      <section class="kpis" style="grid-template-columns:repeat(5,minmax(0,1fr));">
+        <div class="kpi"><div class="k">TCP Listeners</div><div class="v">$(Esc $ne.summary.tcp_listen_count)</div><div class="d">$(Esc $ne.summary.non_localhost_tcp) non-localhost</div></div>
+        <div class="kpi"><div class="k">UDP Endpoints</div><div class="v">$(Esc $ne.summary.udp_endpoint_count)</div><div class="d">observable</div></div>
+        <div class="kpi"><div class="k">Flagged</div><div class="v $(if([int]$ne.summary.flagged_count -gt 0){'warn'}else{'ok'})">$(Esc $ne.summary.flagged_count)</div><div class="d">mgmt / unexpected</div></div>
+        <div class="kpi"><div class="k">Inbound Allow</div><div class="v">$neFwCountTxt</div><div class="d">$neFwSubTxt</div></div>
+        <div class="kpi"><div class="k">Net Profiles</div><div class="v">$(@($ne.network_profiles).Count)</div><div class="d">active interface(s)</div></div>
+      </section>
+      <h2>Flagged Listeners (Management / Unexpected)</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th>Proto</th><th class="num">Port</th><th>Service Hint</th><th>Scope</th><th>Address</th><th>Process (PID)</th><th>Service</th><th>Flags</th></tr></thead>
+          <tbody>$neFlagRows</tbody>
+        </table>
+      </div>
+      <h2>Listening TCP Ports ($(@($ne.tcp_listeners).Count))</h2>
+      <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <table class="mini">
+          <thead><tr><th class="num">Port</th><th>Hint</th><th>Scope</th><th>Address</th><th>Process (PID)</th><th>Service</th><th>Executable Path</th></tr></thead>
+          <tbody>$neTcpRows</tbody>
+        </table>
+      </div>
+      <details style="margin-bottom:16px;">
+        <summary style="cursor:pointer;padding:8px 0;font-size:0.78rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Listening UDP Endpoints ($(@($ne.udp_endpoints).Count))</summary>
+        <div class="card" style="padding:0;overflow:hidden;margin-top:6px;">
+          <table class="mini">
+            <thead><tr><th class="num">Port</th><th>Hint</th><th>Scope</th><th>Address</th><th>Process (PID)</th><th>Service</th></tr></thead>
+            <tbody>$neUdpRows</tbody>
+          </table>
+        </div>
+      </details>
+      <details>
+        <summary style="cursor:pointer;padding:8px 0;font-size:0.78rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Enabled Inbound Allow Firewall Rules ($(@($ne.inbound_fw_rules).Count), showing up to 100)</summary>
+        <div class="card" style="padding:0;overflow:hidden;margin-top:6px;">
+          <table class="mini">
+            <thead><tr><th>Rule Name</th><th>Profile</th><th>Protocol</th><th class="num">Local Port</th><th>Remote Address</th></tr></thead>
+            <tbody>$neFwRows</tbody>
+          </table>
+        </div>
+      </details>
+"@
+}
+
 $compareSection = ''
 if ($historySnapshots.Count -gt 0) {
     $cmpRowsSb = New-Object Text.StringBuilder
+    $metricDefs = @(
+        @{ Label = 'Health Score';         Key = 'health_score';            Unit = 'pts'; Better = 'higher' }
+        @{ Label = 'Free RAM';             Key = 'free_ram_mb';             Unit = 'MB';  Better = 'higher' }
+        @{ Label = 'Memory Commit';        Key = 'commit_pct';              Unit = '%';   Better = 'lower'  }
+        @{ Label = 'Idle CPU Avg';         Key = 'idle_cpu_avg_pct';        Unit = '%';   Better = 'lower'  }
+        @{ Label = 'Idle CPU Peak';        Key = 'idle_cpu_peak_pct';       Unit = '%';   Better = 'lower'  }
+        @{ Label = 'Free C: Space';        Key = 'c_free_gb';               Unit = 'GB';  Better = 'higher' }
+        @{ Label = 'Free C: %';            Key = 'c_free_pct';              Unit = '%';   Better = 'higher' }
+        @{ Label = 'Boot Time';            Key = 'boot_time_s';             Unit = 's';   Better = 'lower'  }
+        @{ Label = 'Post-Boot Time';       Key = 'post_boot_s';             Unit = 's';   Better = 'lower'  }
+        @{ Label = 'App Crashes';          Key = 'app_crashes';             Unit = '';    Better = 'lower'  }
+        @{ Label = 'Unexpected Shutdowns'; Key = 'unexpected_shutdowns';    Unit = '';    Better = 'lower'  }
+        @{ Label = 'WHEA Errors';          Key = 'whea_errors';             Unit = '';    Better = 'lower'  }
+        @{ Label = 'Battery Capacity';     Key = 'battery_full_charge_mwh'; Unit = 'mWh'; Better = 'higher' }
+    )
+
     if ($historySnapshots.Count -ge 2) {
         $prevSnap = $historySnapshots[$historySnapshots.Count - 2]
         $currSnap = $historySnapshots[$historySnapshots.Count - 1]
-        $pm = $prevSnap.metrics
-        $cm = $currSnap.metrics
         $prevLbl = try { ([datetime]$prevSnap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { [string]$prevSnap.timestamp }
         $currLbl = try { ([datetime]$currSnap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { [string]$currSnap.timestamp }
+        [void]$cmpRowsSb.AppendLine((Format-DiffTableHtml $prevSnap $currSnap 'Latest vs. Previous Run' "$(Esc $prevSnap.kind) ($prevLbl) &rarr; $(Esc $currSnap.kind) ($currLbl)" $metricDefs))
 
-        $metricDefs = @(
-            @{ Label = 'Health Score';         Key = 'health_score';            Unit = 'pts'; Better = 'higher' }
-            @{ Label = 'Free RAM';             Key = 'free_ram_mb';             Unit = 'MB';  Better = 'higher' }
-            @{ Label = 'Memory Commit';        Key = 'commit_pct';              Unit = '%';   Better = 'lower'  }
-            @{ Label = 'Idle CPU Avg';         Key = 'idle_cpu_avg_pct';        Unit = '%';   Better = 'lower'  }
-            @{ Label = 'Idle CPU Peak';        Key = 'idle_cpu_peak_pct';       Unit = '%';   Better = 'lower'  }
-            @{ Label = 'Free C: Space';        Key = 'c_free_gb';               Unit = 'GB';  Better = 'higher' }
-            @{ Label = 'Free C: %';            Key = 'c_free_pct';              Unit = '%';   Better = 'higher' }
-            @{ Label = 'Boot Time';            Key = 'boot_time_s';             Unit = 's';   Better = 'lower'  }
-            @{ Label = 'Post-Boot Time';       Key = 'post_boot_s';             Unit = 's';   Better = 'lower'  }
-            @{ Label = 'App Crashes';          Key = 'app_crashes';             Unit = '';    Better = 'lower'  }
-            @{ Label = 'Unexpected Shutdowns'; Key = 'unexpected_shutdowns';    Unit = '';    Better = 'lower'  }
-            @{ Label = 'WHEA Errors';          Key = 'whea_errors';             Unit = '';    Better = 'lower'  }
-            @{ Label = 'Battery Capacity';     Key = 'battery_full_charge_mwh'; Unit = 'mWh'; Better = 'higher' }
-        )
-        $diffRows = New-Object Text.StringBuilder
-        foreach ($md in $metricDefs) {
-            $pv = if ($pm.PSObject.Properties[$md.Key]) { $pm.PSObject.Properties[$md.Key].Value } else { $null }
-            $cv = if ($cm.PSObject.Properties[$md.Key]) { $cm.PSObject.Properties[$md.Key].Value } else { $null }
-            if ($null -eq $pv -and $null -eq $cv) { continue }
-            $dHtml = Format-CmpDelta $pv $cv $md.Unit $md.Better
-            [void]$diffRows.AppendLine("<tr><td><strong>$(Esc $md.Label)</strong></td><td class=`"num muted`">$(Format-CmpVal $pv $md.Unit)</td><td class=`"num`">$(Format-CmpVal $cv $md.Unit)</td><td class=`"num`">$dHtml</td></tr>")
+        # Dedicated "Last Debloat Impact" section when a prior debloat-before snapshot exists
+        $lastDebloatBefore = @($historySnapshots | Where-Object { [string]$_.kind -eq 'debloat-before' -and $_.snapshot_id -ne $currSnap.snapshot_id }) | Select-Object -Last 1
+        if ($lastDebloatBefore -and $lastDebloatBefore.snapshot_id -ne $prevSnap.snapshot_id) {
+            $dbLbl = try { ([datetime]$lastDebloatBefore.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { [string]$lastDebloatBefore.timestamp }
+            [void]$cmpRowsSb.AppendLine((Format-DiffTableHtml $lastDebloatBefore $currSnap 'Last Debloat Impact' "debloat-before ($dbLbl) &rarr; $(Esc $currSnap.kind) ($currLbl)" $metricDefs))
+        }
+
+        # State diffs: startup items, automatic services, and hardware/PnP errors
+        $pStart = @(Get-SnapStateArr $prevSnap 'startup_items' | ForEach-Object { [string]$_ })
+        $cStart = @(Get-SnapStateArr $currSnap 'startup_items' | ForEach-Object { [string]$_ })
+        $pSvc   = @(Get-SnapStateArr $prevSnap 'auto_services' | ForEach-Object { [string]$_ })
+        $cSvc   = @(Get-SnapStateArr $currSnap 'auto_services' | ForEach-Object { [string]$_ })
+        $pErr   = @(Get-SnapStateArr $prevSnap 'error_devices' | ForEach-Object { [string]$_ })
+        $cErr   = @(Get-SnapStateArr $currSnap 'error_devices' | ForEach-Object { [string]$_ })
+
+        $hasStatePair = ($pStart.Count -gt 0 -or $cStart.Count -gt 0 -or $pSvc.Count -gt 0 -or $cSvc.Count -gt 0 -or $pErr.Count -gt 0 -or $cErr.Count -gt 0)
+        if ($hasStatePair) {
+            $startAdded   = @($cStart | Where-Object { $pStart -notcontains $_ })
+            $startRemoved = @($pStart | Where-Object { $cStart -notcontains $_ })
+            $svcAdded     = @($cSvc   | Where-Object { $pSvc   -notcontains $_ })
+            $svcRemoved   = @($pSvc   | Where-Object { $cSvc   -notcontains $_ })
+            $errNew       = @($cErr   | Where-Object { $pErr   -notcontains $_ })
+            $errResolved  = @($pErr   | Where-Object { $cErr   -notcontains $_ })
+
+            $fmtList = {
+                param($arr, $cls, $prefix)
+                if (@($arr).Count -eq 0) { return '<li class="muted">None</li>' }
+                return (@($arr | ForEach-Object { "<li class=`"$cls`">$prefix $(Esc $_)</li>" }) -join "`n")
+            }
+
+            $wheaPrev = if ($prevSnap.metrics.PSObject.Properties['whea_errors']) { $prevSnap.metrics.whea_errors } else { $null }
+            $wheaCurr = if ($currSnap.metrics.PSObject.Properties['whea_errors']) { $currSnap.metrics.whea_errors } else { $null }
+            $wheaWarnHtml = if ($null -ne $wheaPrev -and $null -ne $wheaCurr -and [int]$wheaCurr -gt [int]$wheaPrev) {
+                "<div class=`"notice`"><strong class=`"fail`">New WHEA hardware errors detected:</strong> $wheaPrev &rarr; $wheaCurr</div>"
+            } else { '' }
+
+            [void]$cmpRowsSb.AppendLine(@"
+      <h2>Startup, Service &amp; Hardware Changes <span>$(Esc $prevLbl) &rarr; $(Esc $currLbl)</span></h2>
+      $wheaWarnHtml
+      <div class="grid-3" style="margin-bottom:16px;">
+        <div class="card">
+          <div class="card-head"><h3>Startup Items</h3><span class="chip">+$($startAdded.Count) / -$($startRemoved.Count)</span></div>
+          <ul class="clean">$(& $fmtList $startAdded 'warn' '+')
+$(& $fmtList $startRemoved 'ok' '-')</ul>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Auto Services</h3><span class="chip">+$($svcAdded.Count) / -$($svcRemoved.Count)</span></div>
+          <ul class="clean">$(& $fmtList $svcAdded 'warn' '+')
+$(& $fmtList $svcRemoved 'ok' '-')</ul>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Hardware / PnP Errors</h3><span class="chip">+$($errNew.Count) / -$($errResolved.Count)</span></div>
+          <ul class="clean">$(& $fmtList $errNew 'fail' '+')
+$(& $fmtList $errResolved 'ok' '-')</ul>
+        </div>
+      </div>
+"@)
+        }
+    } else {
+        [void]$cmpRowsSb.AppendLine('<div class="notice"><strong>Baseline saved.</strong> Run another audit or debloat later to see side-by-side deltas here.</div>')
+    }
+
+    # Recurring problems across all saved snapshots
+    $recMap = @{}
+    $latestSnap = $historySnapshots[$historySnapshots.Count - 1]
+    $latestKeys = @(Get-SnapStateArr $latestSnap 'findings' | ForEach-Object { [string]$_.key })
+    foreach ($sn in $historySnapshots) {
+        $fList = Get-SnapStateArr $sn 'findings'
+        $tsStr = try { ([datetime]$sn.timestamp).ToString('yyyy-MM-dd') } catch { [string]$sn.timestamp }
+        $seenInRun = @{}
+        foreach ($fi in $fList) {
+            $fk = [string]$fi.key
+            if (-not $fk -or $seenInRun.ContainsKey($fk)) { continue }
+            $seenInRun[$fk] = $true
+            if (-not $recMap.ContainsKey($fk)) {
+                $recMap[$fk] = @{ title = [string]$fi.title; category = [string]$fi.category; severity = [string]$fi.severity; count = 0; first = $tsStr; last = $tsStr }
+            }
+            $recMap[$fk].count++
+            $recMap[$fk].last = $tsStr
+            if ($fi.severity) { $recMap[$fk].severity = [string]$fi.severity }
+        }
+    }
+    $recurring = @($recMap.Values | Where-Object { $_.count -ge 2 } | Sort-Object @{ Expression = 'count'; Descending = $true }, 'title')
+    if ($recurring.Count -gt 0) {
+        $recRows = New-Object Text.StringBuilder
+        foreach ($r in $recurring) {
+            $isAct = $latestKeys -contains ("{0}|{1}" -f $r.category.Trim().ToLowerInvariant(), $r.title.Trim().ToLowerInvariant())
+            $stHtml = if ($isAct) { '<span class="warn" style="font-weight:600;">Active</span>' } else { '<span class="ok">Resolved</span>' }
+            $sevCls = switch ($r.severity) { 'high' { 'fail' } 'medium' { 'warn' } default { 'muted' } }
+            [void]$recRows.AppendLine("<tr><td><span class=`"$sevCls`" style=`"font-weight:600;`">$(Esc $r.severity.ToUpper())</span></td><td><strong>$(Esc $r.title)</strong></td><td class=`"muted`">$(Esc $r.category)</td><td class=`"num`">$($r.count) / $($historySnapshots.Count)</td><td class=`"muted`">$(Esc $r.first) &rarr; $(Esc $r.last)</td><td>$stHtml</td></tr>")
         }
         [void]$cmpRowsSb.AppendLine(@"
-      <h2>Latest vs. Previous Run <span>$(Esc $prevSnap.kind) ($prevLbl) &rarr; $(Esc $currSnap.kind) ($currLbl)</span></h2>
+      <h2>Recurring Problems <span>Seen in 2+ saved audits</span></h2>
       <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;">
         <table class="mini">
-          <thead><tr><th>Metric</th><th class="num">Previous</th><th class="num">Latest</th><th class="num">Delta</th></tr></thead>
+          <thead><tr><th>Severity</th><th>Finding</th><th>Category</th><th class="num">Seen</th><th>Span</th><th>Status</th></tr></thead>
           <tbody>
-$($diffRows.ToString())
+$($recRows.ToString())
           </tbody>
         </table>
       </div>
 "@)
-    } else {
-        [void]$cmpRowsSb.AppendLine('<div class="notice"><strong>Baseline saved.</strong> Run another audit or debloat later to see side-by-side deltas here.</div>')
     }
 
     $histRows = New-Object Text.StringBuilder
@@ -683,7 +897,12 @@ $($diffRows.ToString())
         $diskVal = if ($null -ne $sm.c_free_gb)        { "$($sm.c_free_gb) GB" } else { '&mdash;' }
         $bootVal = if ($null -ne $sm.boot_time_s)      { "$($sm.boot_time_s)s" } else { '&mdash;' }
         $crVal   = if ($null -ne $sm.app_crashes)      { "$($sm.app_crashes)" } else { '&mdash;' }
-        [void]$histRows.AppendLine("<tr><td>$tsStr</td><td><span class=`"$kindCls`" style=`"font-weight:600;`">$(Esc $sn.kind)</span></td><td class=`"num`">$scVal</td><td class=`"num`">$ramVal</td><td class=`"num`">$comVal</td><td class=`"num`">$cpuVal</td><td class=`"num`">$diskVal</td><td class=`"num`">$bootVal</td><td class=`"num`">$crVal</td></tr>")
+        $rpProp  = $sn.PSObject.Properties['report_path']
+        $rpHtml  = if ($rpProp -and $rpProp.Value) {
+            $uriPath = ([string]$rpProp.Value -replace '\\', '/')
+            "<a href=`"file:///$uriPath`" style=`"color:var(--accent);text-decoration:none;`">View</a>"
+        } else { '<span class="muted">&mdash;</span>' }
+        [void]$histRows.AppendLine("<tr><td>$tsStr</td><td><span class=`"$kindCls`" style=`"font-weight:600;`">$(Esc $sn.kind)</span></td><td class=`"num`">$scVal</td><td class=`"num`">$ramVal</td><td class=`"num`">$comVal</td><td class=`"num`">$cpuVal</td><td class=`"num`">$diskVal</td><td class=`"num`">$bootVal</td><td class=`"num`">$crVal</td><td class=`"num`">$rpHtml</td></tr>")
     }
 
     $compareSection = @"
@@ -691,7 +910,7 @@ $($cmpRowsSb.ToString())
       <h2>Run History ($($historySnapshots.Count) saved snapshots)</h2>
       <div class="card" style="padding:0;overflow:hidden;">
         <table class="mini">
-          <thead><tr><th>Date</th><th>Snapshot</th><th class="num">Score</th><th class="num">Free RAM</th><th class="num">Commit</th><th class="num">Idle CPU</th><th class="num">C: Free</th><th class="num">Boot</th><th class="num">Crashes</th></tr></thead>
+          <thead><tr><th>Date</th><th>Snapshot</th><th class="num">Score</th><th class="num">Free RAM</th><th class="num">Commit</th><th class="num">Idle CPU</th><th class="num">C: Free</th><th class="num">Boot</th><th class="num">Crashes</th><th class="num">Report</th></tr></thead>
           <tbody>
 $($histRows.ToString())
           </tbody>
@@ -738,11 +957,13 @@ $html = @"
   #tab-perf:checked ~ label[for="tab-perf"],
   #tab-findings:checked ~ label[for="tab-findings"],
   #tab-checks:checked ~ label[for="tab-checks"],
+  #tab-network:checked ~ label[for="tab-network"],
   #tab-compare:checked ~ label[for="tab-compare"] { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; background:rgba(56,189,248,0.07); border-radius:6px 6px 0 0; }
   #tab-overview:checked ~ #panel-overview,
   #tab-perf:checked ~ #panel-perf,
   #tab-findings:checked ~ #panel-findings,
   #tab-checks:checked ~ #panel-checks,
+  #tab-network:checked ~ #panel-network,
   #tab-compare:checked ~ #panel-compare { display:block; }
   .ov-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch; }
   .ov-grid > div { display:flex; flex-direction:column; }
@@ -908,7 +1129,7 @@ $html = @"
     <input class="tab-radio" type="radio" name="tab" id="tab-findings">
     <label class="tab-lbl" for="tab-findings">Findings ($(@($ap.findings).Count))</label>
     <input class="tab-radio" type="radio" name="tab" id="tab-checks">
-    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
+    <label class="tab-lbl" for="tab-checks">Checks &amp; Posture</label>$(if ($networkExposureSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-network`">`n    <label class=`"tab-lbl`" for=`"tab-network`">Network Exposure ($(Esc $ne.summary.flagged_count) flagged)</label>" } else { '' })$(if ($compareSection) { "`n    <input class=`"tab-radio`" type=`"radio`" name=`"tab`" id=`"tab-compare`">`n    <label class=`"tab-lbl`" for=`"tab-compare`">Compare ($($historySnapshots.Count))</label>" } else { '' })
     <div class="tab-bar-line"></div>
 
     <div class="tab-panel" id="panel-overview">
@@ -984,7 +1205,12 @@ $auditFindingsSection
         <div class="card"><div class="card-head"><h3>Warnings</h3><span class="chip">$(@($ap.warnings).Count)</span></div><ul class="clean">$(if(@($ap.warnings).Count -gt 0){(@($ap.warnings)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
         <div class="card"><div class="card-head"><h3>Unavailable Metrics</h3><span class="chip">$(@($ap.unavailable_metrics).Count)</span></div><ul class="clean">$(if($ap.unavailable_metrics -and @($ap.unavailable_metrics).Count -gt 0){(@($ap.unavailable_metrics)|ForEach-Object{"<li>$(Esc $_)</li>"})-join"`n"}else{'<li class="muted">None</li>'})</ul></div>
       </div>
-    </div>$(if ($compareSection) { @"
+    </div>$(if ($networkExposureSection) { @"
+
+    <div class="tab-panel" id="panel-network">
+$networkExposureSection
+    </div>
+"@ } else { '' })$(if ($compareSection) { @"
 
     <div class="tab-panel" id="panel-compare">
 $compareSection

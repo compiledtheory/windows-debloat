@@ -69,6 +69,7 @@ git -C "<skill-dir>" status --porcelain
    - **Targeted Disk-Space Analysis (`audit-disk-space.ps1`)** — largest folders, game/browser/GPU caches, `hiberfil.sys`, Recycle Bin, Shadow Storage, files > 500 MB.
    - **Driver Health & Age Analysis (`audit-drivers.ps1`)** — errored PnP devices (`ConfigManagerErrorCode != 0`), unsigned drivers, outdated key drivers (> 3 yrs), Event Log errors.
    - **100% Disk Diagnostic (`diagnose-disk.ps1`)** — live per-process disk I/O, pagefile pressure, Defender state, SMART/NTFS errors.
+   - **Network Exposure Security Audit (`audit-network-exposure.ps1`)** — read-only listening TCP/UDP sockets, owning process/PID/service/path, binding scope (Localhost / LAN-Bound / All-Interfaces), inbound Allow firewall rules, and flagged management/unexpected listeners. *(Note: a listening port is not automatically externally accessible; firewall rules, profiles, routing, and NAT determine actual exposure.)*
    - *(Note: `audit-health-metrics.ps1` always runs in both standard and audit-only runs so every run is comparable.)*
 5. **Create or resume the manifest** (using the chosen `-Mode`):
    - **Audit-Only runs:** Skip `manage-manifest.ps1 -Action new` — `run-audit-only.ps1` creates its own `audit-only` manifest automatically.
@@ -102,10 +103,11 @@ Run the core audits first, then any user-selected optional analyses (mark declin
 4. *(Optional)* [diagnose-disk.ps1](./scripts/diagnose-disk.ps1) — Locale-independent live disk I/O, disk-heavy services, pagefile, Defender state, SMART/NTFS errors.
 5. *(Optional)* [audit-disk-space.ps1](./scripts/audit-disk-space.ps1) — Targeted large-folder and safe cache scan (never recursive `C:\`).
 6. *(Optional)* [audit-drivers.ps1](./scripts/audit-drivers.ps1) — Driver health/age/errors. Never auto-uninstall working drivers; only install official Microsoft Update drivers via [update-drivers.ps1](./scripts/update-drivers.ps1) after `-DryRun` approval (checks `BatteryStatus.PowerOnline` before `-IncludeFirmware`).
-7. **Audit-Only shortcut:** If the user chose Audit-Only, run `run-audit-only.ps1` appending **only** the optional flags the user selected (`-IncludeDiskSpace`, `-IncludeDrivers`, `-IncludeDiskDiag`):
+7. *(Optional)* [audit-network-exposure.ps1](./scripts/audit-network-exposure.ps1) — Read-only network exposure & inbound firewall security audit (`-JsonOut` feeds `generate-report.ps1 -NetworkExposurePath`).
+8. **Audit-Only shortcut:** If the user chose Audit-Only, run `run-audit-only.ps1` appending **only** the optional flags the user selected (`-IncludeDiskSpace`, `-IncludeDrivers`, `-IncludeDiskDiag`, `-IncludeNetworkExposure`):
    ```powershell
    .\scripts\run-audit-only.ps1 -AuditOnly -CpuSampleSeconds 30 -DaysBack 30
-   # Add only user-selected flags, e.g.: -IncludeDiskSpace -IncludeDrivers -IncludeDiskDiag
+   # Add only user-selected flags, e.g.: -IncludeDiskSpace -IncludeDrivers -IncludeDiskDiag -IncludeNetworkExposure
    ```
    and skip directly to reporting (do **not** run Steps 3–5).
 
@@ -117,7 +119,7 @@ Run the core audits first, then any user-selected optional analyses (mark declin
 
 1. Assign an **internal, relative 0–100 heuristic health score** (start at 100, deduct consistently before & after for `C:` headroom < 15–20%, temp buildup, startup/task clutter, active PUP/OEM/telemetry hogs, and errored PnP/Event Log errors), record `metrics.before` in the manifest, and save the comparable **before** snapshot via [manage-history.ps1](./scripts/manage-history.ps1):
    ```powershell
-   .\scripts\manage-history.ps1 -Action add -Kind debloat-before -ManifestPath .\runs\<file>.json -HealthMetricsPath .\runs\<target>_<run_id>_metrics_before.json -HealthScore <score> -CFreeGb <gb> -CFreePct <pct>
+   .\scripts\manage-history.ps1 -Action add -Kind debloat-before -ManifestPath .\runs\<file>.json -HealthMetricsPath .\runs\<target>_<run_id>_metrics_before.json -HealthScore <score> -CFreeGb <gb> -CFreePct <pct> -CaptureSystemState
    ```
 2. Save the machine-specific plan to `runs/<target>_<run_id>_plan.md`, separating:
    - **Universally Beneficial** (PUPs/scareware, telemetry/`DiagTrack`, Delivery Optimization P2P, temp cleanup)
@@ -153,7 +155,7 @@ Load [references/cleanup-reference.md](./references/cleanup-reference.md) for th
 1. Re-run [audit-health-metrics.ps1](./scripts/audit-health-metrics.ps1) (`-JsonOut runs/<target>_<run_id>_metrics_after.json`) and re-check free RAM, free `C:` space, Defender RTP, and remaining flagged services/tasks.
 2. Record `metrics.after`, save the comparable **after** snapshot via [manage-history.ps1](./scripts/manage-history.ps1), mark `verify_health = done` only if all checks passed, and enforce completion semantics (`status = "completed"` only when zero non-skipped steps are `failed`, `interrupted`, or unresolved `in_progress`):
    ```powershell
-   .\scripts\manage-history.ps1 -Action add -Kind debloat-after -ManifestPath .\runs\<file>.json -HealthMetricsPath .\runs\<target>_<run_id>_metrics_after.json -HealthScore <score> -CFreeGb <gb> -CFreePct <pct>
+   .\scripts\manage-history.ps1 -Action add -Kind debloat-after -ManifestPath .\runs\<file>.json -HealthMetricsPath .\runs\<target>_<run_id>_metrics_after.json -HealthScore <score> -CFreeGb <gb> -CFreePct <pct> -CaptureSystemState
    ```
 3. **Generate the HTML report** via [generate-report.ps1](./scripts/generate-report.ps1) (auto-discovers `runs/history_<hostname>.json` to render the **Compare** tab across all saved runs):
    - Standard debloat report: `.\scripts\generate-report.ps1 -ManifestPath <manifest.json> -HealthMetricsPath <metrics.json>`

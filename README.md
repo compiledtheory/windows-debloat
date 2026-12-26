@@ -55,11 +55,12 @@ Clone into your skills directory (e.g., `~/.gemini/config/skills/winspect`). The
 | `SKILL.md` | Agent runbook (pre-flight, safety rules, 6-step workflow) |
 | `references/` | On-demand docs: `ssh-setup.md`, `manifest-schema.md`, `cleanup-reference.md`, `browser-migration.md` |
 | `scripts/run-audit-only.ps1` | Read-only-by-construction audit orchestrator + HTML report |
-| `scripts/audit-*.ps1`, `diagnose-disk.ps1` | System, extended, health metrics, disk space, driver, and 100% disk audits |
+| `scripts/audit-*.ps1`, `diagnose-disk.ps1` | System, extended, health metrics, disk space, driver, network exposure, and 100% disk audits |
 | `scripts/backup-*.ps1` | System Restore Point / state JSON + cache-free browser backup |
 | `scripts/cleanup-bloat.ps1` | Tiered cleanup with `-DryRun` and verified `-Exclude` protection |
 | `scripts/manage-manifest.ps1` | Atomic, resumable run manifest manager (`runs/*.json`) |
-| `scripts/generate-report.ps1` | Standalone HTML report (Before/After, Audit-Only, or combined tabbed) |
+| `scripts/manage-history.ps1` | Saves comparable metric/state/finding snapshots per machine (`runs/history_<host>.json`) |
+| `scripts/generate-report.ps1` | Standalone HTML report with **Compare** tab (CPU/RAM/disk deltas, startup/service diffs, new hardware errors, last debloat impact, recurring issues, retained report links) |
 | `scripts/update-drivers.ps1`, `migrate-browser.ps1` | Opt-in driver updater and browser migration tools |
 | `scripts/run-remote-ps1.sh` | SSH ControlMaster helper for Linux/macOS |
 

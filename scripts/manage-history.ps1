@@ -1,17 +1,18 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Manages comparable per-machine metric snapshots across audit-only and debloat runs.
+    Manages comparable per-machine metric, state, and finding snapshots across runs.
 .DESCRIPTION
     Stores normalized snapshots in runs/history_<hostname>.json using atomic writes.
-    Every snapshot records the same comparable metric schema (RAM, commit %, idle CPU,
-    disk free space, boot time, reliability crashes, battery health, and health score)
-    so audit-only, debloat-before, and debloat-after runs can be compared side-by-side
-    in HTML reports across days or months.
+    Every snapshot records:
+    - Comparable metrics (RAM, commit %, idle CPU, disk free, boot time, crashes, battery, score)
+    - System state (enabled Run-key startup items, Automatic services, errored PnP devices)
+    - Findings (for tracking recurring issues across multiple audits)
+    - Retained HTML report path (for quick access from the Compare tab)
 .EXAMPLE
-    .\manage-history.ps1 -Action add -Kind debloat-before -RunId 20261226_120000 -HealthMetricsPath .\hm_before.json -HealthScore 60 -CFreeGb 48.7 -CFreePct 12.3
+    .\manage-history.ps1 -Action add -Kind debloat-before -RunId 20261226_120000 -HealthMetricsPath .\hm_before.json -HealthScore 60 -CFreeGb 48.7 -CFreePct 12.3 -CaptureSystemState
 .EXAMPLE
-    .\manage-history.ps1 -Action add -Kind audit-only -AuditPayloadPath .\runs\MYPC_audit_20261226_120000_payload.json
+    .\manage-history.ps1 -Action add -Kind audit-only -AuditPayloadPath .\runs\MYPC_audit_20261226_120000_payload.json -ReportPath .\report.html -CaptureSystemState
 .EXAMPLE
     .\manage-history.ps1 -Action list -Target MYPC
 #>
@@ -35,6 +36,9 @@ param(
     [string]$AuditPayloadPath,
     [string]$HealthMetricsPath,
     [string]$ManifestPath,
+    [string]$ReportPath,
+
+    [switch]$CaptureSystemState,
 
     [Nullable[int]]$HealthScore,
     [Nullable[int]]$FreeRamMb,
@@ -70,7 +74,7 @@ function Write-AtomicJson([string]$Path, $Object) {
     }
     $tmp = "$Path.tmp.$PID"
     $bak = "$Path.bak"
-    $json = $Object | ConvertTo-Json -Depth 8
+    $json = $Object | ConvertTo-Json -Depth 9
     [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
     if (Test-Path -LiteralPath $Path) {
         [IO.File]::Replace($tmp, $Path, $bak, $true)
@@ -87,10 +91,49 @@ function Get-Prop($Obj, [string]$Name) {
     return $null
 }
 
+function Get-LiveSystemState {
+    $startupItems = New-Object System.Collections.Generic.List[string]
+    $runKeys = @(
+        @{ Hive = 'HKCU'; Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' }
+        @{ Hive = 'HKLM'; Path = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' }
+        @{ Hive = 'HKLM32'; Path = 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run' }
+    )
+    foreach ($rk in $runKeys) {
+        if (Test-Path -LiteralPath $rk.Path) {
+            $props = Get-ItemProperty -LiteralPath $rk.Path -ErrorAction SilentlyContinue
+            if ($props) {
+                foreach ($p in $props.PSObject.Properties) {
+                    if ($p.Name -notlike 'PS*') {
+                        [void]$startupItems.Add("$($rk.Hive):$($p.Name)")
+                    }
+                }
+            }
+        }
+    }
+
+    $autoServices = @(Get-Service -ErrorAction SilentlyContinue |
+        Where-Object { $_.StartType -eq 'Automatic' } |
+        Select-Object -ExpandProperty Name |
+        Sort-Object -Unique)
+
+    $errorDevices = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter 'ConfigManagerErrorCode != 0' -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $nm = if ($_.Name) { $_.Name } else { $_.DeviceID }
+            "$nm (Code $($_.ConfigManagerErrorCode))"
+        } | Sort-Object -Unique)
+
+    return [ordered]@{
+        startup_items = @($startupItems | Sort-Object -Unique)
+        auto_services = $autoServices
+        error_devices = $errorDevices
+    }
+}
+
 $RunsDir = Resolve-FsPath $RunsDir
 if ($AuditPayloadPath)  { $AuditPayloadPath  = Resolve-FsPath $AuditPayloadPath }
 if ($HealthMetricsPath) { $HealthMetricsPath = Resolve-FsPath $HealthMetricsPath }
 if ($ManifestPath)      { $ManifestPath      = Resolve-FsPath $ManifestPath }
+if ($ReportPath)        { $ReportPath        = Resolve-FsPath $ReportPath }
 
 $ap = Read-JsonFile $AuditPayloadPath
 $hm = Read-JsonFile $HealthMetricsPath
@@ -147,7 +190,7 @@ function Get-HistoryEntries([string]$Path, [string]$FilterUuid) {
 if ($Action -eq 'list' -or $Action -eq 'show') {
     $entries = @(Get-HistoryEntries -Path $HistoryPath -FilterUuid $effUuid | Sort-Object { [string](Get-Prop $_ 'timestamp') })
     if ($Action -eq 'show') {
-        Write-Output ($entries | ConvertTo-Json -Depth 8)
+        Write-Output ($entries | ConvertTo-Json -Depth 9)
         exit 0
     }
     if ($entries.Count -eq 0) {
@@ -202,12 +245,45 @@ if ($mf) {
     elseif ($Kind -eq 'debloat-after') { $mfMetrics = Get-Prop $mm 'after' }
 }
 
-$mScore = if ($null -ne $HealthScore) { $HealthScore } elseif ($ap -and $null -ne (Get-Prop $ap 'health_score')) { Get-Prop $ap 'health_score' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'health_score')) { Get-Prop $mfMetrics 'health_score' } else { $null }
-$mFreeRam = if ($null -ne $FreeRamMb) { $FreeRamMb } elseif ($mem -and $null -ne (Get-Prop $mem 'available_mb')) { [int][math]::Round([double](Get-Prop $mem 'available_mb'), 0) } elseif ($ap -and $null -ne (Get-Prop $ap 'free_ram_mb')) { Get-Prop $ap 'free_ram_mb' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'free_ram_mb')) { Get-Prop $mfMetrics 'free_ram_mb' } else { $null }
+$mScore    = if ($null -ne $HealthScore) { $HealthScore } elseif ($ap -and $null -ne (Get-Prop $ap 'health_score')) { Get-Prop $ap 'health_score' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'health_score')) { Get-Prop $mfMetrics 'health_score' } else { $null }
+$mFreeRam  = if ($null -ne $FreeRamMb) { $FreeRamMb } elseif ($mem -and $null -ne (Get-Prop $mem 'available_mb')) { [int][math]::Round([double](Get-Prop $mem 'available_mb'), 0) } elseif ($ap -and $null -ne (Get-Prop $ap 'free_ram_mb')) { Get-Prop $ap 'free_ram_mb' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'free_ram_mb')) { Get-Prop $mfMetrics 'free_ram_mb' } else { $null }
 $mTotalRam = if ($null -ne $TotalRamGb) { $TotalRamGb } elseif ($mem -and $null -ne (Get-Prop $mem 'total_mb')) { [math]::Round([double](Get-Prop $mem 'total_mb') / 1024, 2) } elseif ($ap -and $null -ne (Get-Prop $ap 'total_ram_gb')) { Get-Prop $ap 'total_ram_gb' } else { $null }
-$mCFreeGb = if ($null -ne $CFreeGb) { $CFreeGb } elseif ($ap -and $null -ne (Get-Prop $ap 'c_free_gb')) { Get-Prop $ap 'c_free_gb' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'c_free_gb')) { Get-Prop $mfMetrics 'c_free_gb' } else { $null }
+$mCFreeGb  = if ($null -ne $CFreeGb) { $CFreeGb } elseif ($ap -and $null -ne (Get-Prop $ap 'c_free_gb')) { Get-Prop $ap 'c_free_gb' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'c_free_gb')) { Get-Prop $mfMetrics 'c_free_gb' } else { $null }
 $mCFreePct = if ($null -ne $CFreePct) { $CFreePct } elseif ($ap -and $null -ne (Get-Prop $ap 'c_free_pct')) { Get-Prop $ap 'c_free_pct' } else { $null }
-$mBootS = if ($null -ne $BootTimeS) { $BootTimeS } elseif ($boot -and $null -ne (Get-Prop $boot 'latest_boot_s')) { Get-Prop $boot 'latest_boot_s' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'boot_time_s')) { Get-Prop $mfMetrics 'boot_time_s' } else { $null }
+$mBootS    = if ($null -ne $BootTimeS) { $BootTimeS } elseif ($boot -and $null -ne (Get-Prop $boot 'latest_boot_s')) { Get-Prop $boot 'latest_boot_s' } elseif ($mfMetrics -and $null -ne (Get-Prop $mfMetrics 'boot_time_s')) { Get-Prop $mfMetrics 'boot_time_s' } else { $null }
+
+# Capture system state (startup items, auto services, errored PnP devices)
+$stateObj = [ordered]@{
+    startup_items = @()
+    auto_services = @()
+    error_devices = @()
+    findings      = @()
+}
+if ($CaptureSystemState) {
+    $live = Get-LiveSystemState
+    $stateObj.startup_items = $live.startup_items
+    $stateObj.auto_services = $live.auto_services
+    $stateObj.error_devices = $live.error_devices
+} elseif ($ap -and (Get-Prop $ap 'state')) {
+    $apState = Get-Prop $ap 'state'
+    if (Get-Prop $apState 'startup_items') { $stateObj.startup_items = @(Get-Prop $apState 'startup_items') }
+    if (Get-Prop $apState 'auto_services') { $stateObj.auto_services = @(Get-Prop $apState 'auto_services') }
+    if (Get-Prop $apState 'error_devices') { $stateObj.error_devices = @(Get-Prop $apState 'error_devices') }
+}
+
+if ($ap -and (Get-Prop $ap 'findings')) {
+    $stateObj.findings = @(Get-Prop $ap 'findings' | ForEach-Object {
+        $cat = [string](Get-Prop $_ 'category')
+        $ttl = [string](Get-Prop $_ 'title')
+        $sev = [string](Get-Prop $_ 'severity')
+        [ordered]@{
+            key      = ("{0}|{1}" -f $cat.Trim().ToLowerInvariant(), $ttl.Trim().ToLowerInvariant())
+            category = $cat
+            title    = $ttl
+            severity = $sev
+        }
+    })
+}
 
 $snapshot = [ordered]@{
     snapshot_id = "${effRunId}_${Kind}"
@@ -215,6 +291,7 @@ $snapshot = [ordered]@{
     kind        = $Kind
     label       = if ($Label) { $Label } else { "$Kind ($effRunId)" }
     timestamp   = $effTs
+    report_path = if ($ReportPath) { $ReportPath } else { $null }
     machine_id  = [ordered]@{
         hostname  = $effHost
         bios_uuid = $effUuid
@@ -239,6 +316,7 @@ $snapshot = [ordered]@{
         battery_full_charge_mwh = Get-Prop $bat 'full_charge_mwh'
         battery_wear_pct        = Get-Prop $bat 'wear_pct'
     }
+    state       = $stateObj
 }
 
 $existing = @(Get-HistoryEntries -Path $HistoryPath -FilterUuid $null)
