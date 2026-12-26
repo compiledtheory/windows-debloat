@@ -170,6 +170,7 @@ $proxyObj = [PSCustomObject]@{
 $wifiObj = $null
 try {
     $wlanOut = netsh wlan show interfaces 2>$null
+    $global:LASTEXITCODE = 0
     if ($wlanOut) {
         $text = $wlanOut -join "`n"
         # Match numeric % regardless of OS language (Signal/Sygnal)

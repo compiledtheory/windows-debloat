@@ -201,7 +201,8 @@ function Test-OwnedByBrowser([string]$CommandText, [string[]]$AllowedDirs) {
     foreach ($dir in $AllowedDirs) {
         if (-not $dir) { continue }
         $fullDir = [IO.Path]::GetFullPath($dir).TrimEnd('\')
-        if ($expanded.IndexOf($fullDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        $rx = [regex]::Escape($fullDir) + '([\\"]|$)'
+        if ($expanded -match $rx) {
             return $true
         }
     }
@@ -356,7 +357,11 @@ switch ($Action) {
             Write-Output "[DRYRUN] Would run: $backupScript -BackupRoot '$BackupRoot' (credentials excluded)"
         } else {
             Write-Output "[RUN] Creating non-credential browser bookmark/profile backup..."
+            $global:LASTEXITCODE = 0
             & $backupScript -BackupRoot $BackupRoot
+            if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+                throw "backup-browsers.ps1 failed with exit code $LASTEXITCODE"
+            }
         }
 
         Write-Output @"

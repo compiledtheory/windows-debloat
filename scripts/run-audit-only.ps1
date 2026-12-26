@@ -49,11 +49,12 @@ $prevAuditEnv = $env:WINSPECT_AUDIT_ONLY
 $env:WINSPECT_AUDIT_ONLY = '1'
 $script:AuditOnlyActive = $true
 
-function Assert-NotAuditOnly([string]$Operation) {
-    if ($script:AuditOnlyActive -or $env:WINSPECT_AUDIT_ONLY -eq '1') {
-        throw "AUDIT_ONLY_GUARD: Refused mutating operation '$Operation' while -AuditOnly mode is active."
-    }
+function Resolve-FsPath([string]$Path) {
+    if (-not $Path) { return $Path }
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 }
+
+. (Join-Path (Join-Path $PSScriptRoot 'lib') 'common.ps1')
 
 Write-Output '========================================================================'
 Write-Output 'MODE: AUDIT-ONLY (READ-ONLY BY CONSTRUCTION - NO SYSTEM CHANGES ALLOWED)'
@@ -101,15 +102,18 @@ try {
     $stepDetails = [ordered]@{}
     $failedChecks = New-Object System.Collections.Generic.List[object]
 
+    function Set-CheckFailed([string]$StepName, [string]$Started, [string]$ErrMsg) {
+        $steps[$StepName] = 'failed'
+        $stepDetails[$StepName] = [PSCustomObject]@{ status = 'failed'; started_at = $Started; finished_at = (Get-Date).ToString('o'); error = $ErrMsg }
+        [void]$failedChecks.Add([PSCustomObject]@{ check = $StepName; error = $ErrMsg })
+        Write-Output "[CHECK-FAIL] $StepName : $ErrMsg"
+    }
+
     function Invoke-ReadOnlyCheck([string]$StepName, [string]$ScriptFile, [hashtable]$ArgsMap = @{}) {
         $fullPath = Join-Path $PSScriptRoot $ScriptFile
         $started = (Get-Date).ToString('o')
         if (-not (Test-Path -LiteralPath $fullPath)) {
-            $steps[$StepName] = 'failed'
-            $errMsg = "Script not found: $fullPath"
-            $stepDetails[$StepName] = [PSCustomObject]@{ status = 'failed'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $errMsg }
-            [void]$failedChecks.Add([PSCustomObject]@{ check = $StepName; error = $errMsg })
-            Write-Output "[CHECK-FAIL] $StepName : $errMsg"
+            Set-CheckFailed -StepName $StepName -Started $started -ErrMsg "Script not found: $fullPath"
             return $null
         }
         try {
@@ -120,10 +124,7 @@ try {
             if ($exitCode -ne 0) {
                 $tail = (($out | Select-Object -Last 3) -join ' | ').Trim()
                 $errMsg = "Exited with code $exitCode" + $(if ($tail) { ": $tail" } else { '' })
-                $steps[$StepName] = 'failed'
-                $stepDetails[$StepName] = [PSCustomObject]@{ status = 'failed'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $errMsg }
-                [void]$failedChecks.Add([PSCustomObject]@{ check = $StepName; error = $errMsg })
-                Write-Output "[CHECK-FAIL] $StepName : $errMsg"
+                Set-CheckFailed -StepName $StepName -Started $started -ErrMsg $errMsg
                 return ($out | Out-String)
             }
             $steps[$StepName] = 'done'
@@ -131,11 +132,7 @@ try {
             Write-Output "[CHECK-OK]   $StepName"
             return ($out | Out-String)
         } catch {
-            $errMsg = $_.Exception.Message
-            $steps[$StepName] = 'failed'
-            $stepDetails[$StepName] = [PSCustomObject]@{ status = 'failed'; started_at = $started; finished_at = (Get-Date).ToString('o'); error = $errMsg }
-            [void]$failedChecks.Add([PSCustomObject]@{ check = $StepName; error = $errMsg })
-            Write-Output "[CHECK-FAIL] $StepName : $errMsg"
+            Set-CheckFailed -StepName $StepName -Started $started -ErrMsg $_.Exception.Message
             return $null
         }
     }
@@ -402,9 +399,7 @@ try {
         notes        = @('READ-ONLY AUDIT: No remediation, backups, uninstalls, driver installs, cache deletions, or filesystem repairs were performed.')
     }
 
-    $mTmp = "$manifestPath.tmp.$PID"
-    [IO.File]::WriteAllText($mTmp, ($manifest | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
-    [IO.File]::Move($mTmp, $manifestPath)
+    Write-AtomicJson -Path $manifestPath -InputObject $manifest -Depth 6 | Out-Null
     Write-Output "AUDIT_MANIFEST: $manifestPath"
 
     # Save audit payload JSON alongside manifest so HTML reports can be regenerated instantly
@@ -441,7 +436,7 @@ try {
         manifest_path     = $manifestPath
         no_remediation    = $true
     }
-    [IO.File]::WriteAllText($payloadPath, ($payload | ConvertTo-Json -Depth 7), (New-Object Text.UTF8Encoding($false)))
+    Write-AtomicJson -Path $payloadPath -InputObject $payload -Depth 7 | Out-Null
 
     $historyScript = Join-Path $PSScriptRoot 'manage-history.ps1'
     $historyPath = Join-Path $RunsDir "history_${safeTarget}.json"
@@ -466,7 +461,9 @@ try {
         $generatedReportPath = ($reportLine -replace '^REPORT_GENERATED:\s*', '').Trim()
         try {
             $null = & $historyScript -Action add -Kind 'audit-only' -AuditPayloadPath $payloadPath -RunsDir $RunsDir -HistoryPath $historyPath -MachineUuid $uuidVal -CaptureSystemState -ReportPath $generatedReportPath
-        } catch { }
+        } catch {
+            Write-Output "[WARN] Failed to attach report_path to history snapshot: $($_.Exception.Message)"
+        }
     }
     Write-Output "AUDIT_PAYLOAD: $payloadPath"
 

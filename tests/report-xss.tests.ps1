@@ -36,6 +36,12 @@ $hist = [PSCustomObject]@{
             machine_id  = [PSCustomObject]@{ hostname = 'HOST'; bios_uuid = $null }
             metrics     = [PSCustomObject]@{ health_score = 70; free_ram_mb = 4096; commit_pct = 40; idle_cpu_avg_pct = 5; c_free_gb = 40; boot_time_s = 30; app_crashes = 0 }
         }
+        [PSCustomObject]@{
+            snapshot_id = 's2'; run_id = 'r2'; kind = 'audit-only'; timestamp = '2026-12-26T10:00:00+01:00'
+            report_path = 'javascript:alert(2)'
+            machine_id  = [PSCustomObject]@{ hostname = 'HOST'; bios_uuid = $null }
+            metrics     = [PSCustomObject]@{ health_score = 72; free_ram_mb = 4200; commit_pct = 38; idle_cpu_avg_pct = 4; c_free_gb = 42; boot_time_s = 28; app_crashes = 0 }
+        }
     )
 }
 
@@ -52,4 +58,5 @@ Assert-True ($html -notmatch '<script>alert\(1\)</script>') 'XSS: Raw script tag
 Assert-True ($html -notmatch '<script>x</script>') 'XSS: Fallback timestamp escaped'
 Assert-True ($html -match '&lt;script&gt;alert\(1\)&lt;/script&gt;') 'XSS: Escaped payload present as text'
 Assert-True ($html -notmatch 'href="file:///C:/My Reports/a#b%c"d') 'URI: Report link safely escaped quotes/spaces/hash'
+Assert-True ($html -notmatch 'href="javascript:') 'URI: Disallowed javascript: scheme blocked in history links'
 Assert-True ($html -match 'id="tab-compare"') 'Null severity: Report rendered without throwing'

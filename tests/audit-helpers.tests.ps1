@@ -19,6 +19,7 @@ Assert-Eq $p.ExitCode 2 'AuditOnly: Refuses execution without -AuditOnly (exit 2
 # 3. audit-network-exposure.ps1 Get-BindingScope
 Import-ScriptFunctions -Path (Join-Path $ScriptsDir 'audit-network-exposure.ps1') -Names @('Get-BindingScope')
 Assert-Eq (Get-BindingScope '127.0.0.1') 'Localhost' 'NetExposure: 127.0.0.1 is Localhost'
+Assert-Eq (Get-BindingScope '127.0.0.2') 'Localhost' 'NetExposure: 127.0.0.2 is Localhost'
 Assert-Eq (Get-BindingScope '::1') 'Localhost' 'NetExposure: ::1 is Localhost'
 Assert-Eq (Get-BindingScope '0.0.0.0') 'All-Interfaces' 'NetExposure: 0.0.0.0 is All-Interfaces'
 Assert-Eq (Get-BindingScope '192.168.1.10') 'LAN-Bound' 'NetExposure: RFC1918 IP is LAN-Bound'

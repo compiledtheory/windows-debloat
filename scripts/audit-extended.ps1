@@ -112,6 +112,7 @@ Get-ChildItem -LiteralPath 'C:\' -Force -File |
 
 Write-Output "`n=== 4. POWER PLAN & VISUAL EFFECTS ==="
 $scheme = powercfg /getactivescheme
+$global:LASTEXITCODE = 0
 Write-Output "Active Power Scheme: $scheme"
 $vfx = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects'
 $adv = Get-ItemProperty 'HKCU:\Control Panel\Desktop'

@@ -90,7 +90,7 @@ function Write-ManifestAtomic($Obj, $Path) {
     try {
         [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
         if (Test-Path -LiteralPath $resolved) {
-            [IO.File]::Replace($tmp, $resolved, $bak)
+            [IO.File]::Replace($tmp, $resolved, $bak, $true)
             if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
         } else {
             [IO.File]::Move($tmp, $resolved)

@@ -165,9 +165,11 @@ $effUuid = if ($MachineUuid) {
 } elseif ($mf -and (Get-Prop (Get-Prop $mf 'machine_id') 'bios_uuid')) {
     [string](Get-Prop (Get-Prop $mf 'machine_id') 'bios_uuid')
 } elseif ($ap -and (Get-Prop $ap 'manifest_path') -and (Test-Path -LiteralPath ([string](Get-Prop $ap 'manifest_path')))) {
-    $apm = Read-JsonFile ([string](Get-Prop $ap 'manifest_path'))
-    $u = Get-Prop (Get-Prop $apm 'machine_id') 'bios_uuid'
-    if ($u) { [string]$u } else { $null }
+    try {
+        $apm = Read-JsonFile ([string](Get-Prop $ap 'manifest_path'))
+        $u = Get-Prop (Get-Prop $apm 'machine_id') 'bios_uuid'
+        if ($u) { [string]$u } else { $null }
+    } catch { $null }
 } else {
     $null
 }

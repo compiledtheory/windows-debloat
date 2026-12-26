@@ -63,7 +63,7 @@ $mgmtPorts = @(21, 22, 23, 139, 445, 1433, 2375, 2376, 3306, 3389, 5432, 5900, 5
 
 function Get-BindingScope([string]$Address) {
     if (-not $Address) { return 'Unknown' }
-    if ($Address -in @('127.0.0.1', '::1', '::ffff:127.0.0.1')) { return 'Localhost' }
+    if ($Address -in @('127.0.0.1', '::1', '::ffff:127.0.0.1') -or $Address -match '^127\.') { return 'Localhost' }
     if ($Address -in @('0.0.0.0', '::', '*')) { return 'All-Interfaces' }
     return 'LAN-Bound'
 }

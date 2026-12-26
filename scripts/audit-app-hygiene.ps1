@@ -83,7 +83,7 @@ foreach ($a in $sortedApps) {
         [void]$riskApps.Add([PSCustomObject]@{ category = 'EOL'; name = $n; version = $v; publisher = $a.publisher; reason = 'End-of-life software (no security patches)' })
     } elseif ($n -match '(?i)^Java Auto Updater$' -and $v -match '^2\.') {
         [void]$riskApps.Add([PSCustomObject]@{ category = 'LegacyRisk'; name = $n; version = $v; publisher = $a.publisher; reason = 'Legacy Java updater; verify JRE version/necessity' })
-    } elseif ($n -match '(?i)WinRAR' -and $v -match '^(?:[1-5]\.|6\.(?:0|1|2[0-2]))') {
+    } elseif ($n -match '(?i)WinRAR' -and $v -match '^(?:[1-5]\.|6\.(?:0|1|2[0-2])(?:$|\.))') {
         [void]$riskApps.Add([PSCustomObject]@{ category = 'KnownCVE'; name = $n; version = $v; publisher = $a.publisher; reason = 'WinRAR < 6.23 (CVE-2023-38831 class risk)' })
     } elseif ($n -match '(?i)7-Zip' -and $v -match '^(?:[1-9]|1[0-9]|2[0-3])\.') {
         [void]$riskApps.Add([PSCustomObject]@{ category = 'KnownCVE'; name = $n; version = $v; publisher = $a.publisher; reason = '7-Zip < 24.x (update recommended for CVE fixes)' })
@@ -100,6 +100,7 @@ if ($CheckUpdates) {
     if ($wg) {
         try {
             $wgOut = winget upgrade --accept-source-agreements --disable-interactivity 2>$null
+            $global:LASTEXITCODE = 0
             $lines = @($wgOut | Where-Object { $_ -and $_ -notmatch '^[-\s]+$' -and $_ -notmatch 'upgrades available|Name\s+Id\s+Version' })
             foreach ($ln in $lines | Select-Object -First 40) {
                 $t = $ln.Trim()

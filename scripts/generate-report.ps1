@@ -42,11 +42,6 @@ param(
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 
-function Resolve-FsPath([string]$Path) {
-    if (-not $Path) { return $Path }
-    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-}
-
 . (Join-Path (Join-Path $PSScriptRoot 'lib') 'common.ps1')
 
 if (-not $ManifestPath -and -not $HealthMetricsPath -and -not $AuditPayloadPath) {
@@ -82,7 +77,7 @@ if ($HistoryPath) {
 }
 if ($effHistPath -and (Test-Path -LiteralPath $effHistPath)) {
     try {
-        $hRaw = [IO.File]::ReadAllText($effHistPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        $hRaw = Read-JsonFile -Path $effHistPath
         $hAll = if ($hRaw -is [array]) { @($hRaw) } elseif ($hRaw.PSObject.Properties['snapshots']) { @($hRaw.snapshots) } else { @($hRaw) }
         $targetUuid = if ($MachineUuid) {
             $MachineUuid
@@ -1058,14 +1053,14 @@ if ($historySnapshots.Count -gt 0) {
     if ($historySnapshots.Count -ge 2) {
         $prevSnap = $historySnapshots[$historySnapshots.Count - 2]
         $currSnap = $historySnapshots[$historySnapshots.Count - 1]
-        $prevLbl = try { ([datetime]$prevSnap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { [string]$prevSnap.timestamp }
-        $currLbl = try { ([datetime]$currSnap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { [string]$currSnap.timestamp }
+        $prevLbl = try { ([datetime]$prevSnap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { Esc ([string]$prevSnap.timestamp) }
+        $currLbl = try { ([datetime]$currSnap.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { Esc ([string]$currSnap.timestamp) }
         [void]$cmpRowsSb.AppendLine((Format-DiffTableHtml $prevSnap $currSnap 'Latest vs. Previous Run' "$(Esc $prevSnap.kind) ($prevLbl) &rarr; $(Esc $currSnap.kind) ($currLbl)" $metricDefs))
 
         # Dedicated "Last Debloat Impact" section when a prior debloat-before snapshot exists
         $lastDebloatBefore = @($historySnapshots | Where-Object { [string]$_.kind -eq 'debloat-before' -and $_.snapshot_id -ne $currSnap.snapshot_id }) | Select-Object -Last 1
         if ($lastDebloatBefore -and $lastDebloatBefore.snapshot_id -ne $prevSnap.snapshot_id) {
-            $dbLbl = try { ([datetime]$lastDebloatBefore.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { [string]$lastDebloatBefore.timestamp }
+            $dbLbl = try { ([datetime]$lastDebloatBefore.timestamp).ToString('yyyy-MM-dd HH:mm') } catch { Esc ([string]$lastDebloatBefore.timestamp) }
             [void]$cmpRowsSb.AppendLine((Format-DiffTableHtml $lastDebloatBefore $currSnap 'Last Debloat Impact' "debloat-before ($dbLbl) &rarr; $(Esc $currSnap.kind) ($currLbl)" $metricDefs))
         }
 
@@ -1187,12 +1182,17 @@ $($recRows.ToString())
         $rpProp  = $sn.PSObject.Properties['report_path']
         $rpHtml  = if ($rpProp -and $rpProp.Value) {
             $rawRp = [string]$rpProp.Value
-            $safeHref = try {
-                ([Uri]$rawRp).AbsoluteUri
-            } catch {
-                'file:///' + [Uri]::EscapeUriString(($rawRp -replace '\\', '/'))
+            $parsedUri = $null
+            if ([Uri]::TryCreate($rawRp, [UriKind]::Absolute, [ref]$parsedUri)) {
+                if ($parsedUri.Scheme -eq 'file') {
+                    "<a href=`"$(Esc $parsedUri.AbsoluteUri)`" style=`"color:var(--accent);text-decoration:none;`">View</a>"
+                } else {
+                    '<span class="muted">Blocked URI</span>'
+                }
+            } else {
+                $safeFileUri = 'file:///' + [Uri]::EscapeUriString(($rawRp -replace '\\', '/'))
+                "<a href=`"$(Esc $safeFileUri)`" style=`"color:var(--accent);text-decoration:none;`">View</a>"
             }
-            "<a href=`"$(Esc $safeHref)`" style=`"color:var(--accent);text-decoration:none;`">View</a>"
         } else { '<span class="muted">&mdash;</span>' }
         [void]$histRows.AppendLine("<tr><td>$(Esc $tsStr)</td><td><span class=`"$kindCls`" style=`"font-weight:600;`">$(Esc $sn.kind)</span></td><td class=`"num`">$scVal</td><td class=`"num`">$ramVal</td><td class=`"num`">$comVal</td><td class=`"num`">$cpuVal</td><td class=`"num`">$diskVal</td><td class=`"num`">$bootVal</td><td class=`"num`">$crVal</td><td class=`"num`">$rpHtml</td></tr>")
     }
